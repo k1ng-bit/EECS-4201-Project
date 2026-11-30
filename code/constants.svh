@@ -44,9 +44,17 @@ parameter int WBSEL_W  = 2;   // WBSel control (lecture 6), see the WB_* codes
 // at least 2 so the head and tail pointers wrap on their own.
 parameter int SB_DEPTH = 8;
 
-/*
- * Define constants as required...
- */
+//==================== Stage 4 additions: one section per owner ====================
+// Add new constants only inside your own section, so the three branches merge
+// without conflicts. Existing constants keep their owners: everything above
+// SB_DEPTH (Zain), SB_DEPTH (Daksh), and the defines below this block (Prabhpreet).
+
+//---------- Memory (owner: Zain) ----------//
+
+//---------- Store buffer (owner: Daksh) ----------//
+
+//---------- Control path (owner: Prabhpreet) ----------//
+
 
 // NOP
 `define NOP 32'h00000013

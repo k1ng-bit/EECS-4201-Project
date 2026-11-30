@@ -8,9 +8,12 @@
  *   Store allocate (lecture "Store Execute: address+value to MOB"):
  *     a store in MEM writes its address, value and byte enables into the
  *     entry at the tail and the pipeline keeps going.
- *   Head write (lecture "Store Retire: write head of MOB to D$"):
- *     the entry at the head is offered to memory. When memory has written
- *     it, the head entry is freed. Stores reach memory in program order.
+ *   Send to memory (lecture "Store Retire: write head of MOB to D$"):
+ *     the oldest store not yet sent is offered to memory on the send_* ports.
+ *     send_accepted_i says memory took it, and write_done_i says memory
+ *     finished writing the oldest sent store. Stores reach memory in program
+ *     order. For now an entry is freed on send_accepted_i and write_done_i is
+ *     not used: with today's one-at-a-time memory both arrive on the same edge.
  *   Load search (lecture "Load Execute: compare to older store addresses"):
  *     a load in MEM compares its word address with every store in the SB.
  *     The youngest store whose bytes overlap the load decides the result:
@@ -34,18 +37,22 @@
  *   6) ld_valid_i        - A load in MEM searches the SB
  *   7) ld_address_i      - Word-aligned, base-relative byte address of the load
  *   8) ld_be_i           - Byte enables of the bytes the load reads
- *   9) head_written_i    - Memory wrote the head entry this cycle (frees it)
+ *   9) send_accepted_i   - Memory took the offered store this cycle (frees it, for now)
+ *  10) write_done_i      - Memory finished writing the oldest sent store (not used yet)
  *
  * Outputs:
  *   1) ld_forward_o      - The youngest overlapping store covers the load
  *   2) ld_value_o        - That store's value, on its byte lanes
  *   3) ld_partial_o      - The youngest overlapping store covers only part
- *   4) head_valid_o      - The SB holds a store that must be written
- *   5) head_address_o    - Address of the head store
- *   6) head_value_o      - Value of the head store, on its byte lanes
- *   7) head_be_o         - Byte enables of the head store
+ *   4) send_valid_o      - The SB holds a store that must be sent to memory
+ *   5) send_address_o    - Address of the oldest unsent store
+ *   6) send_value_o      - Value of that store, on its byte lanes
+ *   7) send_be_o         - Byte enables of that store
  *   8) full_o, empty_o   - Occupancy flags (full stalls a store, empty releases FENCE)
  *
+ * TODO: keep a sent store until write_done_i (a send pointer between head and
+ *       tail), so loads can still forward from writes the pipelined memory
+ *       has not finished.
  * TODO: merge a new store into an entry for the same word (store coalescing)
  *       to save entries and memory writes.
  * TODO: forward by merging bytes from several entries instead of
@@ -75,12 +82,13 @@ module store_buffer #(
     output logic                    ld_forward_o,    // forward: the youngest overlapping store covers the load
     output logic [DWIDTH-1:0]       ld_value_o,      // value to forward, on its byte lanes
     output logic                    ld_partial_o,    // partial match: the load must interlock
-    // Head write
-    output logic                    head_valid_o,    // a store is waiting to be written to memory
-    output logic [AWIDTH-1:0]       head_address_o,  // address of the head store
-    output logic [DWIDTH-1:0]       head_value_o,    // value of the head store
-    output logic [(DWIDTH/8)-1:0]   head_be_o,       // byte enables of the head store
-    input  logic                    head_written_i,  // memory wrote the head entry this cycle
+    // Send to memory
+    output logic                    send_valid_o,    // a store is waiting to be sent to memory
+    output logic [AWIDTH-1:0]       send_address_o,  // address of the oldest unsent store
+    output logic [DWIDTH-1:0]       send_value_o,    // value of that store
+    output logic [(DWIDTH/8)-1:0]   send_be_o,       // byte enables of that store
+    input  logic                    send_accepted_i, // memory took the offered store this cycle
+    input  logic                    write_done_i,    // memory finished the oldest sent write (not used yet)
     // Occupancy
     output logic                    full_o,          // every entry holds a store
     output logic                    empty_o          // no store is waiting
@@ -128,7 +136,7 @@ module store_buffer #(
     assign full_o      = (sb_count == CNT_W'(DEPTH));
     assign empty_o     = (sb_count == '0);
     assign sb_allocate = st_valid_i && !full_o;       // a full SB makes the store wait
-    assign sb_free     = head_written_i && !empty_o;  // only a real head entry can be freed
+    assign sb_free     = send_accepted_i && !empty_o; // only a real head entry can be freed
 
     //---------- Store allocate (lecture "Store Execute") ----------//
     // Writes the store into the tail entry. Reset clears every entry.
@@ -158,11 +166,11 @@ module store_buffer #(
         else     sb_count <= sb_count + CNT_W'(sb_allocate) - CNT_W'(sb_free);
     end
 
-    //---------- Head write (lecture "Store Retire") ----------//
-    assign head_valid_o   = !empty_o;
-    assign head_address_o = sb_entries[sb_head].address;
-    assign head_value_o   = sb_entries[sb_head].value;
-    assign head_be_o      = sb_entries[sb_head].be;
+    //---------- Send to memory (lecture "Store Retire") ----------//
+    assign send_valid_o   = !empty_o;
+    assign send_address_o = sb_entries[sb_head].address;
+    assign send_value_o   = sb_entries[sb_head].value;
+    assign send_be_o      = sb_entries[sb_head].be;
 
     //---------- Load search (lecture "Load Execute") ----------//
     // Per entry: its age, whether it holds a store, and whether it overlaps the load.
@@ -192,8 +200,8 @@ module store_buffer #(
     // Each property also holds during reset, so no "disable iff" is needed.
     // The SB never holds more stores than it has entries.
     a_count_in_range: assert property (@(posedge clk) sb_count <= CNT_W'(DEPTH));
-    // Memory may report a head write only while the SB holds a head entry.
-    a_written_needs_head: assert property (@(posedge clk) head_written_i |-> !empty_o);
+    // Memory may take a store only while the SB offers one.
+    a_accepted_needs_store: assert property (@(posedge clk) send_accepted_i |-> !empty_o);
     // MEM holds one instruction, so a load search and a store allocate never happen together.
     a_one_access: assert property (@(posedge clk) !(ld_valid_i && st_valid_i));
     // A store or load always touches at least one byte.

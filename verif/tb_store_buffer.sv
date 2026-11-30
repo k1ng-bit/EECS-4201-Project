@@ -27,7 +27,7 @@
  *     C8  Different words with the same low address bits do not match.
  *     C9  A search on the same edge as the head write that frees the store.
  *   Invalid (I1, I2 and I4 are left out when built with -DSB_SKIP_ILLEGAL, see below)
- *     I1  head_written_i while empty is ignored.
+ *     I1  send_accepted_i while empty is ignored.
  *     I2  A store with no byte enable never matches a load.
  *     I3  Reset in the middle of a burst empties the SB at once and leaves no stale entry.
  *     I4  Reset on the edge of the would-be final head write: reset wins.
@@ -114,8 +114,9 @@ module sb_test #(
         .st_valid_i(st_valid), .st_address_i(st_address), .st_value_i(st_value), .st_be_i(st_be),
         .ld_valid_i(ld_valid), .ld_address_i(ld_address), .ld_be_i(ld_be),
         .ld_forward_o(ld_forward), .ld_value_o(ld_value), .ld_partial_o(ld_partial),
-        .head_valid_o(head_valid), .head_address_o(head_address),
-        .head_value_o(head_value), .head_be_o(head_be), .head_written_i(head_written),
+        .send_valid_o(head_valid), .send_address_o(head_address),
+        .send_value_o(head_value), .send_be_o(head_be),
+        .send_accepted_i(head_written), .write_done_i(head_written),
         .full_o(full), .empty_o(empty)
     );
 
@@ -296,7 +297,7 @@ module sb_test #(
     endtask
 
     // Asserts reset between two clock edges, as an asynchronous reset can arrive.
-    // hw_on_edge = 1 also raises head_written_i, so reset meets the would-be last head write.
+    // hw_on_edge = 1 also raises send_accepted_i, so reset meets the would-be last head write.
     task automatic reset_between_edges(input logic hw_on_edge);
         st_valid = 1'b0;  ld_valid = 1'b0;  head_written = hw_on_edge;
         #2;
@@ -480,7 +481,7 @@ module sb_test #(
 `ifndef SB_SKIP_ILLEGAL
         // I1, I2 and I4 break the SB's protocol assertions on purpose. Build with --assert and
         // -DSB_SKIP_ILLEGAL to run everything else with the assertions armed.
-        begin_case("I1  head_written_i while empty is ignored");
+        begin_case("I1  send_accepted_i while empty is ignored");
         do_head();
         check("still empty, the count did not underflow", empty === 1'b1 && int'(dut.sb_count) == 0);
         do_store(word_addr(1), WORD_BE, VALUE_A);

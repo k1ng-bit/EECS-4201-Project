@@ -150,11 +150,14 @@ module memory #(
         .ld_forward_o(sb_forward),
         .ld_value_o(sb_value),
         .ld_partial_o(sb_partial),
-        .head_valid_o(sb_head_valid),
-        .head_address_o(sb_head_address),
-        .head_value_o(sb_head_value),
-        .head_be_o(sb_head_be),
-        .head_written_i(head_written),
+        .send_valid_o(sb_head_valid),
+        .send_address_o(sb_head_address),
+        .send_value_o(sb_head_value),
+        .send_be_o(sb_head_be),
+        // Today's memory takes a write and finishes it on the same edge,
+        // so both pulses are the same signal until the memory is pipelined.
+        .send_accepted_i(head_written),
+        .write_done_i(head_written),
         .full_o(sb_full),
         .empty_o(sb_empty_o)
     );
