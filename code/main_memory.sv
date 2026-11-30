@@ -39,8 +39,11 @@ module main_memory #(
     input  logic memren_i,                      // read memory enable
     input  logic memwren_i,                     // write memory enable
     input  logic insnen_i,                      // instruction read enable
+    input  logic insn_taken_i,                   // 1 = core moved the Program Counter this cycle and started a new fetch
     // outputs
+    output logic insn_ready_o,                  // 1 = the instruction for pc_i is ready.
     output logic [DWIDTH-1:0] insn_o,           // instruction output
+    output logic data_ready_o,                  // 1 = load/store in MEM is finished
     output logic [DWIDTH-1:0] data_o            // read data from memory output
     // ------------------- //
 );
@@ -82,29 +85,50 @@ module main_memory #(
         $display("MEMORY: Loaded program");
     end
 `endif
+
+    /* 
+    Fetch waiter process, counts the cycles since current fetch,
+    When count equals MEM_LATENCY, insn_ready_o signal turns 1 to 
+    signal next instruction can be fetched and stays on until insn_taken_i is true.
+    When next instruction is taken, count should restart.
+    */
+    int f_wait_cnt;
+
+    always_ff @ (posedge clk or posedge rst) begin
+        if (rst) 
+            f_wait_cnt <= 0;
+        else if (insn_taken_i)
+            f_wait_cnt <= 0;
+        else if (f_wait_cnt != MEM_LATENCY)
+            f_wait_cnt <= f_wait_cnt + 1;
+    end
+
+    assign insn_ready_o = (f_wait_cnt == MEM_LATENCY);
+
     //---------- Instruction Load ----------//
     logic [AWIDTH-1:0] program_counter;
     assign program_counter = (pc_i - BASE_ADDR) >> 2;
 
-    // READ ONLY
-        always_comb begin
-        insn_o = '0;
+    // Instruction read is now sequential instead of combinational. Instruction now appears
+    // after MEM_LATENCY amount of cycles.
+        always_ff @(posedge clk) begin
+        insn_o <= '0;
         if (rst) begin
-            insn_o = '0;
+            insn_o <= '0;
         end
         else if (insnen_i) begin
 `ifndef SYNTHESIS
             if ($isunknown(pc_i)) begin
-                insn_o = '0;
+                insn_o <= '0;
             end
             else
 `endif
             if ((pc_i >= BASE_ADDR) &&
                 (pc_i + 32'd3 < BASE_ADDR + MEM_BYTES)) begin
-                insn_o = main_memory[program_counter];
+                insn_o <= main_memory[program_counter];
             end
             else begin
-                insn_o = 32'hDEAD_BEEF;
+                insn_o <= 32'hDEAD_BEEF;
 `ifndef SYNTHESIS
                 $display("IMEMORY: 00B read @0x%08h (mapped 0x%08h)",
                          pc_i, program_counter);
@@ -117,21 +141,44 @@ module main_memory #(
     logic [AWIDTH-1:0] address;
     assign address = addr_i >> $clog2(AWIDTH/8);
 
+
+    /*
+    Adding the Data waiter to slow down the memory stage for loads and stores. d_wait_cnt is a counter
+    to count the cycles. When the count reaches MEM_LATENCY value the data_ready_o signal turns on.
+    */
+    logic data_req;
+    int   d_wait_cnt;
+
+    assign data_req = memren_i || memwren_i;
+
+    always_ff @(posedge clk or posedge rst) begin
+        if (rst)
+            d_wait_cnt <= 0;
+        else if (!data_req || data_ready_o)
+            d_wait_cnt <= 0;
+        else
+            d_wait_cnt <= d_wait_cnt + 1;
+    end
+
+    assign data_ready_o = data_req && (d_wait_cnt == MEM_LATENCY);
+
+
     //---------- Memory Data Read ----------//
-        always_comb begin
-        data_o = '0;
+    // Changing memory from combinational to sequential and adding non-blocking assignments.
+        always_ff @(posedge clk) begin
+        data_o <= '0;
         if (rst) begin
-            data_o = '0;
+            data_o <= '0;
         end
         else if (memren_i) begin
 `ifndef SYNTHESIS
             if ($isunknown(address)) begin
-                data_o = '0;
+                data_o <= '0;
             end
             else
 `endif
             begin
-                data_o = main_memory[address];
+                data_o <= main_memory[address];
             end
         end
     end
@@ -139,7 +186,7 @@ module main_memory #(
     //---------- Memory Data Write ----------//
     // +: is an "Index Part-Select"; [starting_bit +: width_select]
     always_ff @(posedge clk) begin
-        if (memwren_i) begin
+        if (memwren_i && data_ready_o) begin
             // Manually checking each byte lane
             for (int i = 0; i < (DWIDTH/8); i++) begin
                 // This cycles through each byte of the memory block
