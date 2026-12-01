@@ -38,11 +38,13 @@ module top_tb;
    assign second_test_register = hut.register_file1.x[15];
 
    //---------- Program end and the drain ----------//
-   // The program ends at an ecall (result in x1) or at main's final return (result
-   // in x15). From then on the fetched instruction is held at a NOP, so nothing after
-   // the end runs. After PIPELINE_CYCLES the result register is checked. Then the bench
-   // waits until every store has been written to memory (milestone feedback: drain the
-   // SB after the program ends), so the total cycles include the drain.
+   // The program ends when an ecall reaches WB (result in x1), or at main's final
+   // return (result in x15). An ecall counts only once it reaches WB: one fetched
+   // after a taken branch is on the wrong path and is squashed. From the end on the
+   // fetched instruction is held at a NOP, so nothing after the end runs. After
+   // PIPELINE_CYCLES the result register is checked. Then the bench waits until every
+   // store has been written to memory (milestone feedback: drain the SB after the
+   // program ends), so the total cycles include the drain.
    localparam int PIPELINE_CYCLES = 5;              // cycles for the last instructions to reach WB
    localparam logic [31:0] ECALL = 32'h00000073;    // ecall
    localparam logic [31:0] RET   = 32'h00008067;    // jalr x0, 0(x1)
@@ -54,12 +56,21 @@ module top_tb;
    logic passed       = 0;   // the result register said "pass"
    int   drain_cycles = 0;   // cycles spent waiting for stores after the check
    logic drained;            // every store is in memory and no request is in flight
+   logic ecall_fetched = 0;  // an ecall has been fetched (perhaps on a wrong path)
+   logic [31:0] ecall_pc;    // PC of the most recently fetched ecall
 
    assign drained = hut.m_sb_empty && hut.memory1.mem_idle;
 
+   always_ff @(negedge clk) begin : ecall_watch
+      if (hut.f_insn_ready && hut.f_insn == ECALL) begin
+         ecall_fetched <= 1;
+         ecall_pc      <= hut.f_pc;
+      end
+   end
+
    always_ff @(negedge clk) begin : program_end
       if (hut.f_insn == RET) is_program <= 1;
-      if (!end_seen && hut.f_insn == ECALL) begin
+      if (!end_seen && ecall_fetched && hut.wb_wb1.pc_i == ecall_pc) begin
          end_seen <= 1;  end_by_ecall <= 1;  end_delay <= PIPELINE_CYCLES;
       end else if (!end_seen && is_program
                    && (hut.register_file1.x[2] == 32'h01000000 + `MEM_DEPTH)) begin
