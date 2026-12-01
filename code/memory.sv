@@ -8,21 +8,28 @@
  *   2) store_buffer (SB) - holds stores so the pipeline keeps going while they are
  *                          written to memory in the background (lec13 slide 65).
  *                          Loads search it first and get forwarded data on a match.
- *   3) main_memory       - instruction port (fetch) and one data port.
+ *   3) main_memory       - an instruction port and a pipelined data port.
  *
- *   The data port is shared by load reads and SB head writes: a structural hazard
- *   (lecture 7, "resource needed twice in one cycle"), solved by stalling.
- *     - A load that found no SB match gets the port first.
- *     - A head write that has started keeps the port until it finishes.
- *     - Otherwise the SB writes its head store whenever the port is free.
- *   MEM holds one instruction, so while a store waits for a free entry no load
- *   competes for the port and the SB keeps draining: no fairness logic is needed.
+ *   How a store drains to memory, one signal per event:
+ *     send      - the SB offers its oldest unsent store         (sb_send_valid)
+ *     accepted  - the data port takes it this cycle            (sb_send_accepted)
+ *     done      - DATA_LAT cycles later memory finishes writing
+ *                 it, and the SB may free the entry            (sb_write_done)
  *
- *   data_ready_o tells the hazard unit when the access in MEM is finished:
- *     - a store is finished once the SB accepts it (the SB is not full);
- *     - a load is finished when the SB forwards it or its memory read is done.
- *   A partial SB match or a busy data port keeps data_ready_o low, which stalls
- *   the pipeline through the existing memory-wait logic.
+ *   The data port takes one request per cycle, so a load's read and an SB store
+ *   compete for it (lecture 7, "resource needed twice in one cycle"):
+ *     - a load that found no SB match sends its read first;
+ *     - otherwise the SB sends its oldest unsent store.
+ *   The port is pipelined, so a load waiting for its word does not block it and
+ *   the SB keeps draining behind the read.
+ *
+ *   data_ready_o tells the hazard unit that the access in MEM is finished:
+ *     - a store, once the SB takes it (the SB is not full);
+ *     - a load, once the SB forwards it or its read returns (dmem_rvalid).
+ *   Otherwise MEM waits: a full SB, a partial SB match, or a read in flight.
+ *
+ *   Built with -DNO_STORE_BUFFER (the baseline for the measurements) there is no
+ *   SB: the store in MEM sends its own write and waits until it is done.
  *
  * Inputs:
  *   1) clk, rst         - Clock and asynchronous active-high reset
@@ -33,24 +40,29 @@
  *   6) memren_i         - The instruction in MEM is a load
  *   7) memwren_i        - The instruction in MEM is a store
  *   8) insnen_i         - Instruction read enable
- *   9) insn_taken_i     - The core took the fetched instruction (starts a new fetch)
+ *   9) insn_taken_i     - The core moved the PC (starts a new fetch)
  *
  * Outputs:
  *   1) insn_ready_o     - The instruction for pc_i is ready
  *   2) insn_o           - Fetched instruction
  *   3) data_ready_o     - The load or store in MEM is finished
  *   4) data_o           - Loaded data, shifted and sign- or zero-extended
- *   5) sb_empty_o       - No store is waiting in the SB (a FENCE may proceed)
+ *   5) sb_empty_o       - Every store has been written to memory (a FENCE may go on)
+ *
+ * TODO: start a load's read in parallel with the SB search (lec10 "in parallel")
+ *       and drop the word when the SB forwards, to save one cycle per read.
  */
 
 `include "constants.svh"
 
 module memory #(
-    parameter int AWIDTH = 32,                          // address width
-    parameter int DWIDTH = 32,                          // data width
-    parameter int OWIDTH = 2,                           // width of the byte offset in a word
+    parameter int AWIDTH = 32,                               // address width
+    parameter int DWIDTH = 32,                               // data width
+    parameter int OWIDTH = 2,                                // width of the byte offset in a word
     parameter logic [AWIDTH-1:0] BASE_ADDR = MEM_BASE_ADDR,  // address of the first byte of memory
-    parameter int SB_ENTRIES = SB_DEPTH                 // number of store buffer entries
+    parameter int SB_ENTRIES = SB_DEPTH,                     // number of store buffer entries
+    parameter int FETCH_LAT  = FETCH_LATENCY,                // cycles from a new PC to its instruction
+    parameter int DATA_LAT   = DATA_LATENCY                  // cycles from a data request to its result
 ) (
     input  logic              clk,            // clock
     input  logic              rst,            // asynchronous active-high reset
@@ -66,37 +78,44 @@ module memory #(
     output logic [DWIDTH-1:0] insn_o,         // fetched instruction
     output logic              data_ready_o,   // 1 = the load or store in MEM is finished
     output logic [DWIDTH-1:0] data_o,         // loaded data, formatted
-    output logic              sb_empty_o      // 1 = no store waiting in the SB
+    output logic              sb_empty_o      // 1 = every store has been written to memory
 );
 
-    localparam int BYTES = DWIDTH / 8;        // bytes per word
+    localparam int BYTES = DWIDTH / 8;   // bytes per word
 
     // memory_controller outputs
-    logic [AWIDTH-1:0] mem_address;           // word-aligned, base-relative address of the MEM access
-    logic [DWIDTH-1:0] store_value;           // store data placed on its byte lanes
-    logic [BYTES-1:0]  store_be;              // byte enables of the store in MEM
+    logic [AWIDTH-1:0] mem_address;       // word-aligned, base-relative address of the MEM access
+    logic [DWIDTH-1:0] store_value;       // store data placed on its byte lanes
+    logic [BYTES-1:0]  store_be;          // byte enables of the store in MEM
     // Load path
-    logic [OWIDTH-1:0] mem_offset;            // byte offset of the access within its word
-    logic [BYTES-1:0]  load_be;               // bytes of the word the load in MEM reads
-    logic [DWIDTH-1:0] load_word;             // word given to the load formatter
+    logic [OWIDTH-1:0] mem_offset;        // byte offset of the access within its word
+    logic [BYTES-1:0]  load_be;           // bytes of the word the load in MEM reads
+    logic [DWIDTH-1:0] load_word;         // word given to the load formatter
     // Store buffer
-    logic              sb_forward;            // the SB forwards the load
-    logic              sb_partial;            // the SB only partly covers the load: interlock
-    logic [DWIDTH-1:0] sb_value;              // forwarded word, on its byte lanes
-    logic              sb_full;               // the SB has no free entry
-    logic              sb_head_valid;         // the SB holds a store to write
-    logic [AWIDTH-1:0] sb_head_address;       // address of the head store
-    logic [DWIDTH-1:0] sb_head_value;         // value of the head store
-    logic [BYTES-1:0]  sb_head_be;            // byte enables of the head store
-    logic              head_written;          // main memory wrote the head store this cycle
+    logic              sb_forward;        // the SB forwards the load
+    logic              sb_partial;        // the SB only partly covers the load: interlock
+    logic [DWIDTH-1:0] sb_value;          // forwarded word, on its byte lanes
+    logic              sb_full;           // the SB has no free entry
+    logic              sb_send_valid;     // send: the SB offers its oldest unsent store
+    logic [AWIDTH-1:0] sb_send_address;   // address of that store
+    logic [DWIDTH-1:0] sb_send_value;     // value of that store, on its byte lanes
+    logic [BYTES-1:0]  sb_send_be;        // byte enables of that store
+    logic              sb_send_accepted;  // accepted: the data port took that store this cycle
+    logic              sb_write_done;     // done: memory finished the oldest sent write
+    logic              store_done;        // the store in MEM is finished
     // Data port
-    logic              load_needs_port;       // the load in MEM found no SB match and must read memory
-    logic              port_load;             // the data port serves the load this cycle
-    logic              port_head;             // the data port serves the SB head write this cycle
-    logic              head_write_active;     // a head write started and has not finished
-    logic [AWIDTH-1:0] ram_address;           // address on the data port
-    logic              ram_ready;             // main memory finished the data-port access
-    logic [DWIDTH-1:0] ram_data;              // word read from main memory
+    logic              load_read_sent;    // the load in MEM has sent its read and waits for the word
+    logic              load_needs_read;   // the load found no SB match and has not sent its read
+    logic              port_load;         // the data port carries the load's read this cycle
+    logic              port_store;        // the data port carries the SB's store this cycle
+    logic              dmem_req_valid;    // a request on the data port this cycle
+    logic              dmem_req_ready;    // memory takes a request this cycle
+    logic              dmem_req_write;    // 1 = the request is a write
+    logic [AWIDTH-1:0] dmem_req_addr;     // address of the request
+    logic              dmem_rvalid;       // a read finished this cycle
+    logic [DWIDTH-1:0] dmem_rdata;        // the word of that read
+    logic              dmem_wdone;        // a write finished this cycle
+    logic              mem_idle;          // no request is in the memory pipeline (drain check)
 
     // Bytes a load reads: one, two or four, starting at the byte offset.
     function automatic logic [BYTES-1:0] load_byte_enables(input logic [2:0] funct3,
@@ -128,11 +147,13 @@ module memory #(
     );
 
     //---------- Load path ----------//
-    assign mem_offset      = OWIDTH'(addr_i - BASE_ADDR);
-    assign load_be         = load_byte_enables(funct3_i, mem_offset);
+    assign mem_offset = OWIDTH'(addr_i - BASE_ADDR);
+    assign load_be    = load_byte_enables(funct3_i, mem_offset);
     // A forwarded word goes through the same formatter as a word read from memory.
-    assign load_word       = sb_forward ? sb_value : ram_data;
+    assign load_word  = sb_forward ? sb_value : dmem_rdata;
 
+`ifndef NO_STORE_BUFFER
+    //---------- Store buffer ----------//
     store_buffer #(
         .AWIDTH(AWIDTH),
         .DWIDTH(DWIDTH),
@@ -150,55 +171,93 @@ module memory #(
         .ld_forward_o(sb_forward),
         .ld_value_o(sb_value),
         .ld_partial_o(sb_partial),
-        .send_valid_o(sb_head_valid),
-        .send_address_o(sb_head_address),
-        .send_value_o(sb_head_value),
-        .send_be_o(sb_head_be),
-        // Today's memory takes a write and finishes it on the same edge,
-        // so both pulses are the same signal until the memory is pipelined.
-        .send_accepted_i(head_written),
-        .write_done_i(head_written),
+        .send_valid_o(sb_send_valid),
+        .send_address_o(sb_send_address),
+        .send_value_o(sb_send_value),
+        .send_be_o(sb_send_be),
+        .send_accepted_i(sb_send_accepted),
+        .write_done_i(sb_write_done),
         .full_o(sb_full),
         .empty_o(sb_empty_o)
     );
 
-    //---------- Data port: load reads and head writes ----------//
-    assign load_needs_port = memren_i && !sb_forward && !sb_partial;
-    assign port_load       = load_needs_port && !head_write_active;
-    assign port_head       = sb_head_valid && !port_load;
-    assign ram_address     = port_head ? sb_head_address : mem_address;
-    assign head_written    = port_head && ram_ready;
+    assign sb_write_done = dmem_wdone;              // memory finishes writes in the order sent
+    assign store_done    = memwren_i && !sb_full;   // a store is finished once the SB takes it
+`else
+    //---------- Baseline without an SB: each store waits for its own write ----------//
+    logic store_sent;   // the store in MEM has sent its write and waits for it to finish
 
-    // A head write keeps the data port from the cycle it starts until main memory
-    // reports it finished, so main memory's wait counter is never interrupted.
-    always_ff @(posedge clk or posedge rst) begin : head_write_owner
-        if (rst) head_write_active <= 1'b0;
-        else     head_write_active <= port_head && !ram_ready;
+    always_ff @(posedge clk or posedge rst) begin : baseline_store
+        if (rst)                   store_sent <= 1'b0;
+        else if (dmem_wdone)       store_sent <= 1'b0;
+        else if (sb_send_accepted) store_sent <= 1'b1;
+    end
+
+    assign sb_forward      = 1'b0;
+    assign sb_partial      = 1'b0;
+    assign sb_value        = '0;
+    assign sb_full         = 1'b0;
+    assign sb_send_valid   = memwren_i && !store_sent;
+    assign sb_send_address = mem_address;
+    assign sb_send_value   = store_value;
+    assign sb_send_be      = store_be;
+    assign sb_write_done   = dmem_wdone;
+    assign store_done      = memwren_i && store_sent && dmem_wdone;
+    assign sb_empty_o      = 1'b1;
+`endif
+
+    //---------- Data port: one request per cycle, a load's read first ----------//
+    assign load_needs_read  = memren_i && !sb_forward && !sb_partial && !load_read_sent;
+    assign port_load        = load_needs_read;
+    assign port_store       = sb_send_valid && !port_load;
+    assign dmem_req_valid   = port_load || port_store;
+    assign dmem_req_write   = port_store;
+    assign dmem_req_addr    = port_store ? sb_send_address : mem_address;
+    assign sb_send_accepted = port_store && dmem_req_ready;
+
+    // A load's read is in flight from the cycle memory takes it until its word returns.
+    always_ff @(posedge clk or posedge rst) begin : load_read_tracker
+        if (rst)                              load_read_sent <= 1'b0;
+        else if (dmem_rvalid)                 load_read_sent <= 1'b0;
+        else if (port_load && dmem_req_ready) load_read_sent <= 1'b1;
     end
 
     //---------- MEM completion for the hazard unit ----------//
-    assign data_ready_o = (memwren_i && !sb_full)
-                       || (memren_i && (sb_forward || (port_load && ram_ready)));
+    assign data_ready_o = store_done
+                       || (memren_i && (sb_forward || (load_read_sent && dmem_rvalid)));
 
     main_memory #(
         .AWIDTH(AWIDTH),
         .DWIDTH(DWIDTH),
-        .BASE_ADDR(BASE_ADDR)
+        .BASE_ADDR(BASE_ADDR),
+        .FETCH_LAT(FETCH_LAT),
+        .DATA_LAT(DATA_LAT)
     ) ram (
         .clk(clk),
         .rst(rst),
         .pc_i(pc_i),
-        .addr_i(ram_address),
-        .data_i(sb_head_value),
-        .bytelane_i(sb_head_be),
-        .memren_i(port_load),
-        .memwren_i(port_head),
         .insnen_i(insnen_i),
         .insn_taken_i(insn_taken_i),
         .insn_ready_o(insn_ready_o),
         .insn_o(insn_o),
-        .data_ready_o(ram_ready),
-        .data_o(ram_data)
+        .dmem_req_valid_i(dmem_req_valid),
+        .dmem_req_write_i(dmem_req_write),
+        .dmem_req_addr_i(dmem_req_addr),
+        .dmem_req_wdata_i(sb_send_value),
+        .dmem_req_be_i(sb_send_be),
+        .dmem_req_ready_o(dmem_req_ready),
+        .dmem_rvalid_o(dmem_rvalid),
+        .dmem_rdata_o(dmem_rdata),
+        .dmem_wdone_o(dmem_wdone),
+        .dmem_idle_o(mem_idle)
     );
+
+`ifndef SYNTHESIS
+    // Only one read is ever in flight: the one the load in MEM is waiting for.
+    a_rvalid_has_load: assert property (@(posedge clk) disable iff (rst)
+                                        dmem_rvalid |-> (memren_i && load_read_sent));
+    // MEM holds one instruction, so a load and a store never wait together.
+    a_one_access: assert property (@(posedge clk) disable iff (rst) !(memren_i && memwren_i));
+`endif
 
 endmodule : memory
