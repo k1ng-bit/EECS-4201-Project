@@ -21,6 +21,9 @@ build() {
 
 build sb-store-load sb-store-load.s
 build sb-burst sb-burst.s
+build sb-merge sb-merge.s
+build sb-copy sb-copy.s
+build sb-load-heavy sb-load-heavy.s
 for burst in 2 4 8 16; do
     build "sb-burst-compute-b$burst" sb-burst-compute.s --defsym BURST=$burst
 done
