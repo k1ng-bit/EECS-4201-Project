@@ -40,6 +40,10 @@ _start:
     nop
     nop
     ecall
+    nop
+    nop
+    nop
+    nop
 
 fail:
     li   x1, 0
@@ -48,3 +52,7 @@ fail:
     nop
     nop
     ecall
+    nop
+    nop
+    nop
+    nop
