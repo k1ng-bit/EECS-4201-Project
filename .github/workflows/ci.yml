@@ -16,17 +16,64 @@ jobs:
       - name: Download repository
         uses: actions/checkout@v4
 
-      - name: Install simulation tools
+      - name: Install simulation and lint tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y verilator make g++
+          sudo apt-get install -y verilator make g++ codespell
           verilator --version
 
+      # ── Rubric check: every always_* process <= 10 lines ──
+      # Counts lines from each always_* header through its matching end
+      # (including comments and blank lines). Fails on any violation.
+      - name: Check process line limit (<= 10 lines)
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, re, sys
+
+          violations = []
+          for path in sorted(glob.glob("code/*.sv")):
+              lines = open(path, encoding="utf-8").read().splitlines()
+              in_proc = False
+              depth = 0
+              start = 0
+              for idx, line in enumerate(lines, 1):
+                  code = re.sub(r"//.*", "", line)
+                  if not in_proc:
+                      if re.search(r"\balways_(comb|ff|latch)\b|\balways\b", code):
+                          in_proc = True
+                          start = idx
+                          depth = (len(re.findall(r"\b(begin|case|casex|casez)\b", code))
+                                   - len(re.findall(r"\b(end|endcase)\b", code)))
+                          if depth <= 0 and ";" in code and not re.search(r"\bbegin\b", code):
+                              in_proc = False
+                  else:
+                      depth += (len(re.findall(r"\b(begin|case|casex|casez)\b", code))
+                                - len(re.findall(r"\b(end|endcase)\b", code)))
+                      if depth <= 0:
+                          length = idx - start + 1
+                          if length > 10:
+                              violations.append((path, start, idx, length))
+                          in_proc = False
+
+          if violations:
+              print("FAIL: Processes exceeding 10 lines:")
+              for p, s, e, n in violations:
+                  print(f"  {p}:{s}-{e} ({n} lines)")
+              sys.exit(1)
+          print("PASS: Every always_* process in code/*.sv is 10 lines or fewer.")
+          PY
+
+      # ── Rubric check: spelling in code/ and verif/ comments ──
+      - name: Spell check comments in code/ and verif/
+        shell: bash
+        run: |
+          codespell \
+            --skip="*.x,*.d,*.vcd,*.csv,*.txt,*.log,*.o,*.elf,*.bin,obj_dir*,build" \
+            --ignore-words-list="ba,fo,nd,te,al,st,ld,be,rd,wr,we,en,pc,ir,sp,gp,tp,ra,se,ue,ro,in,ot,ist,ser,sav,bge,blt,slt,sll,srl,sra,jal,jalr,lui,auipc,ecall,ebreak,wbsel,alusel,immsel,pcsel,regwren,memren,memwren,breq,brlt,brun,shamt,funct,dmem,imem,rvalid,wdone,inflight,verilator,yosys,librelane,paradoxtests,bmarks,daksh,prabhpreet,zain" \
+            code verif
+
       # ── Standalone unit testbenches (tb-<name> targets) ──
-      # Automatically discovers and runs any verif/tb_*.sv files
-      # using the Makefile's tb-% pattern rule. This ensures that
-      # prabhpreet's stall_flush unit testbench (and any future unit
-      # TBs) are validated on every push/PR.
       - name: Run standalone unit testbenches
         shell: bash
         run: |
@@ -50,10 +97,22 @@ jobs:
             echo "No standalone unit testbenches (verif/tb_*.sv) found — skipping."
           fi
 
+      # ── Store buffer unit bench with SVA assertions armed ──
+      - name: Run tb_store_buffer with --assert -DSB_SKIP_ILLEGAL
+        shell: bash
+        run: |
+          set -euo pipefail
+          verilator --binary -sv -j 0 --timing --assert -DSB_SKIP_ILLEGAL \
+            --timescale 1ns/1ps -Icode -y code +librescan \
+            --top-module tb_store_buffer verif/tb_store_buffer.sv \
+            --Mdir verif/obj_dir_tb_sb_assert -o Vtb_store_buffer
+          verif/obj_dir_tb_sb_assert/Vtb_store_buffer 2>&1 | tee unit_sb_assert.log
+          if grep -Eq 'Test Failed|Simulation TIMEOUT|%Error|Assertion failed' unit_sb_assert.log; then
+            echo "FAIL: tb_store_buffer (--assert) failed!"
+            exit 1
+          fi
+
       # ── Supplied sample benchmarks ──
-      # Runs official baseline sample benchmarks and verifies that
-      # all tests produce a PASS entry in verif/_results.txt without
-      # any failures.
       - name: Run supplied benchmarks
         shell: bash
         run: |
@@ -77,8 +136,6 @@ jobs:
           fi
 
       # ── Verilator warning/lint check ──
-      # Verifies clean compilation without latch inferences, width
-      # mismatches, or incomplete sensitivity lists.
       - name: Verilator lint check
         shell: bash
         run: |
@@ -95,13 +152,13 @@ jobs:
           fi
 
           echo "Lint check passed — no Verilator warnings."
-      
-        # Check the verification tests.
-      - name: Check daksh assertion syntax
+
+      # ── Paradox assertions & functional/listing tests ──
+      - name: Check pipeline assertion syntax
         run: |
           verilator --lint-only --assert -Wno-fatal \
             --top-module paradoxtests_pipeline_checks \
             verif/paradoxtests/paradoxtests_pipeline_checks.sv
 
-      - name: Run daksh functional tests
+      - name: Run Paradox and pipeline listing tests
         run: python3 verif/paradoxtests/run_tests.py run

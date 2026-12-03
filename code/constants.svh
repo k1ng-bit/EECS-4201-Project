@@ -52,7 +52,10 @@ parameter int SB_DEPTH = 8;
 //---------- Memory (owner: Zain) ----------//
 
 //---------- Store buffer (owner: Daksh) ----------//
-parameter bit SB_MERGE = 1'b1;
+`ifndef SB_MERGE_EN
+  `define SB_MERGE_EN 1'b1
+`endif
+parameter bit SB_MERGE = `SB_MERGE_EN;  // 1 = merge stores to the same unsent word
 
 //---------- Control path (owner: Prabhpreet) ----------//
 

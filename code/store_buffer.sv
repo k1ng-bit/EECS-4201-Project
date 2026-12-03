@@ -50,8 +50,8 @@
  *   7) send_be_o         - Byte enables of that store
  *   8) full_o, empty_o   - Occupancy flags (full stalls a store, empty releases FENCE)
  *
- * A store to a word whose yougest entry is still unsent merges into it instead of taking a new entry. 
- * A sent entry is never changed because memory already has its value
+ * A store to a word whose youngest entry is still unsent merges into it instead of taking a new entry.
+ * A sent entry is never changed because memory already has its value.
  *
  * TODO: forward by merging bytes from several entries instead of
  *       interlocking on a partial match.
@@ -111,7 +111,7 @@ module store_buffer #(
     logic [CNT_W-1:0] sb_count;             // number of stores waiting
     logic [CNT_W-1:0] sb_inflight;          // stores sent but not done
     logic             sb_allocate;          // a store takes the tail entry this cycle
-    logic             sb_accept;            // memory tajes the store at sb_send this cycle
+    logic             sb_accept;            // memory takes the store at sb_send this cycle
     logic             sb_free;              // the head store is done and entry is freed this cycle
     logic             sb_no_free_entry;     // every entry holds a store
     logic [DEPTH-1:0] sb_same_word;         // entry holds a store to the same word as the store in MEM
@@ -185,14 +185,16 @@ module store_buffer #(
         else if (sb_free) sb_head <= sb_head + PTR_W'(1);
     end
 
+    // Send pointer: advances when memory accepts the offered store.
     always_ff @(posedge clk or posedge rst) begin : sb_send_update
-        if (rst)          sb_send <= '0;
+        if (rst)            sb_send <= '0;
         else if (sb_accept) sb_send <= sb_send + PTR_W'(1);
     end
 
+    // In-flight count: increments on send accepted, decrements on write done.
     always_ff @(posedge clk or posedge rst) begin : sb_inflight_update
-        if (rst)          sb_inflight <= '0; 
-        else              sb_inflight <= sb_inflight + CNT_W'(sb_accept) - CNT_W'(sb_free); 
+        if (rst) sb_inflight <= '0;
+        else     sb_inflight <= sb_inflight + CNT_W'(sb_accept) - CNT_W'(sb_free);
     end
 
     // Count: one more per store allocate, one fewer per head write.
