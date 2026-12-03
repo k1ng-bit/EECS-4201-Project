@@ -109,21 +109,31 @@ module control #(
     endfunction
 
     // Select the ALU operation for each instruction class.
-    always_comb begin
-        alusel_o = `ALU_NOP;
-        case (opcode_i)
-            `R_TYPE:      alusel_o = decode_r_alu(funct3_i, funct7_i);
-            `I_TYPE:      alusel_o = decode_i_alu(funct3_i, funct7_i);
-            `I_TYPE_L,
-`I_TYPE_JALR,
-`S_TYPE,
-`B_TYPE,
-`J_TYPE,
-`U_TYPE_AUIPC,
-`U_TYPE_LUI: alusel_o = `ALU_ADD;
-            default:      alusel_o = `ALU_NOP;
-        endcase
-    end
+    function automatic logic [3:0] decode_alu(
+        input logic [6:0] opcode,
+        input logic [2:0] funct3,
+        input logic [6:0] funct7
+    );
+        begin
+            case (opcode)
+                `R_TYPE: decode_alu = decode_r_alu(funct3, funct7);
+                `I_TYPE: decode_alu = decode_i_alu(funct3, funct7);
+
+                `I_TYPE_L,
+                `I_TYPE_JALR,
+                `S_TYPE,
+                `B_TYPE,
+                `J_TYPE,
+                `U_TYPE_AUIPC,
+                `U_TYPE_LUI: decode_alu = `ALU_ADD;
+
+                default: decode_alu = `ALU_NOP;
+            endcase
+        end
+    endfunction
+
+    // Select the ALU operation.
+    assign alusel_o = decode_alu(opcode_i, funct3_i, funct7_i);
 
     // Register write enable.
     assign regwren_o =
@@ -159,15 +169,15 @@ module control #(
         (opcode_i == `J_TYPE) ||
         (opcode_i == `I_TYPE_JALR);
 
-    // FENCE is a no-op for the datapath; the hazard unit handles ordering.
+    // FENCE is handled by the hazard unit.
     assign is_fence_o =
         (opcode_i == `MISC_MEM) &&
         (funct3_i == `F3_FENCE);
 
     // Writeback source selection.
     assign wbsel_o =
-        ((opcode_i == `I_TYPE_L) ? `WB_MEM :
+        (opcode_i == `I_TYPE_L) ? `WB_MEM :
         ((opcode_i == `J_TYPE || opcode_i == `I_TYPE_JALR) ? `WB_PC4 :
-        (opcode_i == `U_TYPE_LUI) ? `WB_IMM : `WB_ALU));
+        (opcode_i == `U_TYPE_LUI) ? `WB_IMM : `WB_ALU);
 
 endmodule : control
