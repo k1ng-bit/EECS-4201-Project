@@ -55,6 +55,10 @@ parameter int SB_DEPTH = 8;
 //---------- Memory (owner: Zain) ----------//
 
 //---------- Store buffer (owner: Daksh) ----------//
+`ifndef SB_MERGE_EN
+  `define SB_MERGE_EN 1'b1
+`endif
+parameter bit SB_MERGE = `SB_MERGE_EN;  // 1 = merge stores to the same unsent word
 
 //---------- Control path (owner: Prabhpreet) ----------//
 
@@ -89,7 +93,7 @@ parameter int SB_DEPTH = 8;
 `define U_TYPE_AUIPC 7'b0010111
 `define MISC_MEM     7'b0001111   // FENCE (and FENCE.I in Zifencei)
 
-// Reuseable instruction constants
+// Reusable instruction constants
 `define OPCODE insn_i[6:0]
 `define FUNCT7 insn_i[31:25]
 `define FUNCT3 insn_i[14:12]

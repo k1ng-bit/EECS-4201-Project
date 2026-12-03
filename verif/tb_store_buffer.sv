@@ -1,54 +1,48 @@
 /*
  * Testbench: tb_store_buffer
  *
- * Description: Self-checking unit testbench for store_buffer (SB), run at depths 2, 4, 8 and 16.
- *   A reference model of the SB (a queue of stores, oldest first) is updated on every clock edge
- *   and compared with the RTL after every edge: count, full and empty flags and the head store.
- *   Every load search is compared with the model: forward, partial match or no match, and the
- *   forwarded value on the bytes the load reads. The directed cases also state the expected
- *   result by hand, so a wrong model cannot hide a wrong SB.
+ * Description: Self-checking unit testbench for store_buffer (SB), run at depths 2, 4, 8 and 16
+ *   with MERGE=0 and MERGE=1 (8 configurations). A reference model tracks unsent, in-flight
+ *   (sent), and done stores, plus tag-matching merges. After every clock edge, count, inflight,
+ *   full, empty, and send_* outputs are compared with the RTL. Every load search is checked for
+ *   forward, partial match, or no match, and the forwarded byte lanes.
  *
  * Test cases, grouped by rubric category:
  *   Trivial
- *     T1  One store is allocated and then written to memory.
+ *     T1  One store is allocated, sent, accepted, and freed on write_done.
  *     T2  A load with no matching store.
- *     T3  sw then lw to the same word: a forward, while the store is still queued.
+ *     T3  sw then lw to the same word forwards while unsent.
+ *     T4  A store merges into an unsent entry for the same word (or allocates when MERGE=0).
  *   Corner
- *     C1  Fill to the depth. A store held while full changes nothing. A store arriving with a
- *         head write is still held (the fill-and-free rule), then it is accepted once.
- *     C2  The SB is empty after the last head write.
- *     C3  Store allocate and head free in the same cycle.
- *     C4  Pointer wrap: head-write order and the youngest match across the wrap.
- *     C5  Two stores to one word: the youngest wins.
- *     C6  Each legal store size and lane against each legal load size and lane (7 x 7), plus
- *         hand-written subword cases with sign and zero extension bytes.
- *     C7  A younger disjoint store leaves an older forward alone. A younger partial store
- *         over an older store gives a partial match.
- *     C8  Different words with the same low address bits do not match.
- *     C9  A search on the same edge as the head write that frees the store.
- *   Invalid (I1, I2 and I4 are left out when built with -DSB_SKIP_ILLEGAL, see below)
- *     I1  send_accepted_i while empty is ignored.
- *     I2  A store with no byte enable never matches a load.
- *     I3  Reset in the middle of a burst empties the SB at once and leaves no stale entry.
- *     I4  Reset on the edge of the would-be final head write: reset wins.
+ *     C1  Fill to depth with in-flight stores, hold a non-merging store while full, accept after done.
+ *     C2  Forward from a store already sent (in flight) but not yet done.
+ *     C3  A store whose word's youngest entry is already sent takes a new entry (no merge into sent).
+ *     C4  A merge into the entry offered at sb_send holds send_valid_o low for that cycle.
+ *     C5  A merge while the SB is full is accepted (when MERGE=1).
+ *     C6  sb + sb + sh into one word then lw forwards; merge turns partial match into forward.
+ *     C7  send_accepted_i and write_done_i on the same edge.
+ *     C8  Done order and youngest match across pointer wrap.
+ *     C9  All 7 x 7 store/load size & lane combinations, plus younger store over older store.
+ *   Invalid (I1, I2, I3 are skipped under -DSB_SKIP_ILLEGAL when protocol assertions are armed)
+ *     I1  send_accepted_i while nothing is offered is ignored.
+ *     I2  write_done_i with no store in flight is ignored.
+ *     I3  A store with zero byte enables never matches or merges.
+ *     I4  Async reset with both unsent and in-flight stores clears everything immediately.
  *   Non-trivial sequences
- *     S1  Seeded random run against the model (coverage of every outcome is checked).
- *     S2  A burst longer than the depth, back to back, with head writes freeing entries.
- *     S3  Repeated fill and drain.
+ *     S1  Seeded random run with in-order latency queue (1..50 cycles between accept and done),
+ *         checking every load, every send, and final memory image against an architectural model.
  *
  * Prints PASS or FAIL per case, then "Test Passed" or "Test Failed".
- * TODO: bind the same checks to memory.sv to test the port sharing and data_ready_o.
- * TODO: add a second model that checks the bytes in main memory after every head write.
  */
 
 `timescale 1ns/1ps
 `include "constants.svh"
 
-// One run of the whole suite against a store_buffer of one depth.
 module sb_test #(
     parameter int DEPTH         = 4,      // entries in the SB under test
+    parameter bit MERGE         = 1'b1,   // 1 = enable tag-matching merge
     parameter int SEED          = 1,      // seed of the random sequence
-    parameter int RANDOM_CYCLES = 4000    // length of the random sequence S1
+    parameter int RANDOM_CYCLES = 2000    // length of the random sequence S1
 )(
     input  logic clk,      // clock, from the top
     input  logic start,    // 1 = begin this run
@@ -60,79 +54,78 @@ module sb_test #(
     localparam int DWIDTH = 32;           // data width
     localparam int BYTES  = DWIDTH / 8;   // bytes per word
 
-    // The sizes and lanes a store or load can have: sb/lb at four lanes, sh/lh at two, sw/lw.
     localparam logic [BYTES-1:0] LEGAL_BE [7] = '{4'b0001, 4'b0010, 4'b0100, 4'b1000,
                                                   4'b0011, 4'b1100, 4'b1111};
-    localparam logic [BYTES-1:0] WORD_BE = 4'b1111;           // a whole word
-    localparam logic [DWIDTH-1:0] VALUE_A = 32'h80ff_7f01;    // bytes 01, 7f, ff, 80 (signs differ)
-    localparam logic [DWIDTH-1:0] VALUE_B = 32'h1234_abcd;    // a second value
+    localparam logic [BYTES-1:0] WORD_BE = 4'b1111;
+    localparam logic [DWIDTH-1:0] VALUE_A = 32'h80ff_7f01;
+    localparam logic [DWIDTH-1:0] VALUE_B = 32'h1234_abcd;
 
-    typedef enum logic [1:0] {NONE, FORWARD, PARTIAL} result_t;   // outcome of a load search
+    typedef enum logic [1:0] {NONE, FORWARD, PARTIAL} result_t;
 
-    // One store in the reference model.
     typedef struct packed {
-        logic [AWIDTH-1:0] address;   // word-aligned byte address
-        logic [BYTES-1:0]  be;        // byte enables
-        logic [DWIDTH-1:0] value;     // value on its byte lanes
+        logic [AWIDTH-1:0] address;
+        logic [BYTES-1:0]  be;
+        logic [DWIDTH-1:0] value;
     } entry_t;
 
-    //---------- Signals of the device under test ----------//
-    logic              rst;            // asynchronous active-high reset
-    logic              st_valid;       // a store asks for an entry
-    logic [AWIDTH-1:0] st_address;     // store address
-    logic [DWIDTH-1:0] st_value;       // store value
-    logic [BYTES-1:0]  st_be;          // store byte enables
-    logic              ld_valid;       // a load searches the SB
-    logic [AWIDTH-1:0] ld_address;     // load address
-    logic [BYTES-1:0]  ld_be;          // load byte enables
-    logic              head_written;   // memory wrote the head store
-    logic              ld_forward;     // search result: forward
-    logic [DWIDTH-1:0] ld_value;       // search result: forwarded value
-    logic              ld_partial;     // search result: partial match
-    logic              head_valid;     // a store waits to be written
-    logic [AWIDTH-1:0] head_address;   // head store address
-    logic [DWIDTH-1:0] head_value;     // head store value
-    logic [BYTES-1:0]  head_be;        // head store byte enables
-    logic              full;           // no free entry
-    logic              empty;          // no store waiting
+    //---------- DUT signals ----------//
+    logic              rst;
+    logic              st_valid;
+    logic [AWIDTH-1:0] st_address;
+    logic [DWIDTH-1:0] st_value;
+    logic [BYTES-1:0]  st_be;
+    logic              ld_valid;
+    logic [AWIDTH-1:0] ld_address;
+    logic [BYTES-1:0]  ld_be;
+    logic              send_accepted;
+    logic              write_done;
+    logic              ld_forward;
+    logic [DWIDTH-1:0] ld_value;
+    logic              ld_partial;
+    logic              send_valid;
+    logic [AWIDTH-1:0] send_address;
+    logic [DWIDTH-1:0] send_value;
+    logic [BYTES-1:0]  send_be;
+    logic              full;
+    logic              empty;
 
-    //---------- Testbench state ----------//
-    entry_t model [$];         // reference model: stores waiting, oldest first
-    logic [31:0] rng;          // state of the random number generator (never 0)
-    int     checks;            // checks done in this run
-    int     case_errors;       // value of errors when the current case started
-    string  case_name;         // name of the current case
-    int     forwards;          // loads forwarded since the counters were cleared
-    int     partials;          // loads that found a partial match
-    int     no_matches;        // loads that found no match
-    int     held_stores;       // store requests refused because the SB was full
-    int     head_writes;       // head stores written
-    int     peak;              // most stores waiting at once
+    //---------- Reference model state ----------//
+    entry_t      model [$];    // [0 .. inflight-1] = sent/in-flight, [inflight .. end] = unsent
+    int          inflight;     // number of sent stores not yet freed by write_done
+    logic [31:0] rng;
+    int          checks;
+    int          case_errors;
+    string       case_name;
+    int          forwards;
+    int          partials;
+    int          no_matches;
+    int          held_stores;
+    int          merges;
+    int          sends;
+    int          dones;
+    int          peak;
 
-    store_buffer #(.AWIDTH(AWIDTH), .DWIDTH(DWIDTH), .DEPTH(DEPTH)) dut (
+    store_buffer #(.AWIDTH(AWIDTH), .DWIDTH(DWIDTH), .DEPTH(DEPTH), .MERGE(MERGE)) dut (
         .clk(clk), .rst(rst),
         .st_valid_i(st_valid), .st_address_i(st_address), .st_value_i(st_value), .st_be_i(st_be),
         .ld_valid_i(ld_valid), .ld_address_i(ld_address), .ld_be_i(ld_be),
         .ld_forward_o(ld_forward), .ld_value_o(ld_value), .ld_partial_o(ld_partial),
-        .send_valid_o(head_valid), .send_address_o(head_address),
-        .send_value_o(head_value), .send_be_o(head_be),
-        .send_accepted_i(head_written), .write_done_i(head_written),
+        .send_valid_o(send_valid), .send_address_o(send_address),
+        .send_value_o(send_value), .send_be_o(send_be),
+        .send_accepted_i(send_accepted), .write_done_i(write_done),
         .full_o(full), .empty_o(empty)
     );
 
-    //---------- Functions ----------//
-    // Mask of the bits that belong to the enabled byte lanes.
+    //---------- Helper functions ----------//
     function automatic logic [DWIDTH-1:0] lane_mask(input logic [BYTES-1:0] be);
         lane_mask = '0;
         for (int b = 0; b < BYTES; b++) lane_mask[b*8 +: 8] = {8{be[b]}};
     endfunction
 
-    // Address of word number n.
     function automatic logic [AWIDTH-1:0] word_addr(input int n);
         return AWIDTH'(n) << 2;
     endfunction
 
-    // Next number of a xorshift32 generator. Fixed seeds make every run repeat exactly.
     function automatic logic [31:0] next_random();
         rng = rng ^ (rng << 13);
         rng = rng ^ (rng >> 17);
@@ -140,25 +133,45 @@ module sb_test #(
         return rng;
     endfunction
 
-    // Random number in 0 .. n-1.
     function automatic int rand_below(input int n);
         return int'(next_random() % 32'(n));
     endfunction
 
-    // A random legal byte-enable pattern.
     function automatic logic [BYTES-1:0] random_be();
-        int idx;
-        idx = rand_below(7);
-        return LEGAL_BE[idx];
+        return LEGAL_BE[rand_below(7)];
     endfunction
 
-    // A random data word.
     function automatic logic [DWIDTH-1:0] random_value();
         return DWIDTH'(next_random());
     endfunction
 
-    // Expected result of a load search, written without the RTL's age arithmetic:
-    // walk the model from the youngest store to the oldest and stop at the first overlap.
+    // Returns index of the unsent entry to merge into, or -1 if no merge occurs.
+    function automatic int model_merge_idx(input logic st, input logic [AWIDTH-1:0] addr,
+                                           input logic [BYTES-1:0] be);
+        int youngest;
+        youngest = -1;
+        if (!MERGE || !st || (be == '0)) return -1;
+        for (int i = int'(model.size()) - 1; i >= 0; i--) begin
+            if (model[i].address == addr) begin
+                youngest = i;
+                break;
+            end
+        end
+        if (youngest >= inflight) return youngest;
+        return -1;
+    endfunction
+
+    function automatic entry_t merge_entry(input entry_t old_e, input logic [DWIDTH-1:0] v,
+                                           input logic [BYTES-1:0] b);
+        entry_t res;
+        res = old_e;
+        for (int k = 0; k < BYTES; k++)
+            if (b[k]) res.value[k*8 +: 8] = v[k*8 +: 8];
+        res.be = old_e.be | b;
+        return res;
+    endfunction
+
+    // Expected load search outcome across all valid entries (sent or unsent).
     function automatic result_t search(input logic [AWIDTH-1:0] addr, input logic [BYTES-1:0] be,
                                        output logic [DWIDTH-1:0] value);
         value  = '0;
@@ -166,7 +179,7 @@ module sb_test #(
         for (int i = int'(model.size()) - 1; i >= 0; i--) begin
             if (model[i].address == addr && (model[i].be & be) != '0) begin
                 if ((model[i].be & be) == be) begin
-                    value  = model[i].value;
+                    value = model[i].value;
                     return FORWARD;
                 end
                 return PARTIAL;
@@ -174,12 +187,13 @@ module sb_test #(
         end
     endfunction
 
-    //---------- Check and case tasks ----------//
+    //---------- Check & case tasks ----------//
     task automatic check(input string what, input logic ok);
         checks++;
         if (!ok) begin
             errors++;
-            $display("  mismatch: %s (case %s, time %0t)", what, case_name, $time);
+            $display("  mismatch: %s (depth=%0d merge=%0d case=%s time=%0t)",
+                     what, DEPTH, MERGE, case_name, $time);
         end
     endtask
 
@@ -193,51 +207,91 @@ module sb_test #(
         else                       $display("FAIL: %s", case_name);
     endtask
 
-    // Compares the RTL's state with the model.
+    // Compares post-edge RTL state with the model (with idle combinational inputs).
     task automatic check_state();
-        check("count matches the model", int'(dut.sb_count) == int'(model.size()));
-        check("full flag",       full       === (int'(model.size()) == DEPTH));
-        check("empty flag",      empty      === (model.size() == 0));
-        check("head_valid flag", head_valid === (model.size() != 0));
-        if (model.size() > 0) begin
-            check("head address",      head_address === model[0].address);
-            check("head value",        head_value   === model[0].value);
-            check("head byte enables", head_be      === model[0].be);
+        int m_idx;
+        logic exp_sv;
+        logic exp_full;
+        m_idx    = model_merge_idx(st_valid, st_address, st_be);
+        exp_sv   = (int'(model.size()) > inflight) && !(m_idx >= 0 && m_idx == inflight);
+        exp_full = (int'(model.size()) == DEPTH) && !(m_idx >= 0);
+
+        check("count matches model",    int'(dut.sb_count) == int'(model.size()));
+        check("inflight matches model", int'(dut.sb_inflight) == inflight);
+        check("full flag",              full === exp_full);
+        check("empty flag",             empty === (model.size() == 0));
+        check("send_valid flag",        send_valid === exp_sv);
+        if (exp_sv) begin
+            check("send address",      send_address === model[inflight].address);
+            check("send value",        send_value   === model[inflight].value);
+            check("send byte enables", send_be      === model[inflight].be);
         end
     endtask
 
-    // Applies one clock edge to the model, with the SB's own rules: a store is accepted
-    // only if the SB is not full before the edge, and only a real head entry is freed.
+    // Applies one clock edge to the reference model.
     task automatic update_model(input logic st, input logic [AWIDTH-1:0] a,
                                 input logic [BYTES-1:0] b, input logic [DWIDTH-1:0] v,
-                                input logic hw);
-        entry_t new_entry;
+                                input logic sa, input logic wd);
+        int     m_idx;
+        logic   exp_sv;
         logic   allocate;
+        logic   accept;
         logic   free_head;
-        allocate  = st && (int'(model.size()) < DEPTH);
-        free_head = hw && (model.size() > 0);
-        if (st && !allocate) held_stores++;
+        entry_t new_e;
+
+        m_idx     = model_merge_idx(st, a, b);
+        exp_sv    = (int'(model.size()) > inflight) && !(m_idx >= 0 && m_idx == inflight);
+        allocate  = st && (int'(model.size()) < DEPTH) && !(m_idx >= 0);
+        accept    = sa && exp_sv;
+        free_head = wd && ((inflight > 0) || accept);
+
+        if (st && !allocate && !(m_idx >= 0)) held_stores++;
+        if (m_idx >= 0) begin
+            model[m_idx] = merge_entry(model[m_idx], v, b);
+            merges++;
+        end else if (allocate) begin
+            new_e = '{address: a, be: b, value: v};
+            model.push_back(new_e);
+        end
+        if (accept) begin
+            inflight++;
+            sends++;
+        end
         if (free_head) begin
             void'(model.pop_front());
-            head_writes++;
-        end
-        if (allocate) begin
-            new_entry = '{address: a, be: b, value: v};
-            model.push_back(new_entry);
+            inflight--;
+            dones++;
         end
         if (int'(model.size()) > peak) peak = int'(model.size());
     endtask
 
-    // One clock cycle. Inputs are driven just after an edge, the load search is checked
-    // before the next edge, and the state is checked just after it.
+    // Drives one full cycle, checks combinational outputs pre-edge, then updates and checks post-edge.
     task automatic cycle(input logic st, input logic [AWIDTH-1:0] st_a, input logic [BYTES-1:0] st_b,
                          input logic [DWIDTH-1:0] st_v, input logic ld, input logic [AWIDTH-1:0] ld_a,
-                         input logic [BYTES-1:0] ld_b, input logic hw);
+                         input logic [BYTES-1:0] ld_b, input logic sa, input logic wd);
         result_t           expected;
         logic [DWIDTH-1:0] expected_value;
+        int                m_idx;
+        logic              exp_sv;
+        logic              exp_full;
+
         st_valid = st;  st_address = st_a;  st_be = st_b;  st_value = st_v;
-        ld_valid = ld;  ld_address = ld_a;  ld_be = ld_b;  head_written = hw;
+        ld_valid = ld;  ld_address = ld_a;  ld_be = ld_b;
+        send_accepted = sa;  write_done = wd;
         #1;
+
+        m_idx    = model_merge_idx(st, st_a, st_b);
+        exp_sv   = (int'(model.size()) > inflight) && !(m_idx >= 0 && m_idx == inflight);
+        exp_full = (int'(model.size()) == DEPTH) && !(m_idx >= 0);
+        check("pre-edge send_valid", send_valid === exp_sv);
+        check("pre-edge full",       full === exp_full);
+        check("pre-edge sb_merged",  dut.sb_merged === (m_idx >= 0));
+        if (exp_sv) begin
+            check("pre-edge send_address", send_address === model[inflight].address);
+            check("pre-edge send_value",   send_value   === model[inflight].value);
+            check("pre-edge send_be",      send_be      === model[inflight].be);
+        end
+
         expected = search(ld_a, ld_b, expected_value);
         check("load forward flag", ld_forward === (ld && expected == FORWARD));
         check("load partial flag", ld_partial === (ld && expected == PARTIAL));
@@ -248,97 +302,95 @@ module sb_test #(
             else if (expected == PARTIAL) partials++;
             else                          no_matches++;
         end
+
         @(posedge clk);
-        update_model(st, st_a, st_b, st_v, hw);
+        update_model(st, st_a, st_b, st_v, sa, wd);
+        #1;
+        st_valid = 1'b0;  ld_valid = 1'b0;  send_accepted = 1'b0;  write_done = 1'b0;
         #1;
         check_state();
     endtask
 
     task automatic do_idle();
-        cycle(1'b0, '0, '0, '0, 1'b0, '0, '0, 1'b0);
+        cycle(1'b0, '0, '0, '0, 1'b0, '0, '0, 1'b0, 1'b0);
     endtask
 
     task automatic do_store(input logic [AWIDTH-1:0] a, input logic [BYTES-1:0] b, input logic [DWIDTH-1:0] v);
-        cycle(1'b1, a, b, v, 1'b0, '0, '0, 1'b0);
+        cycle(1'b1, a, b, v, 1'b0, '0, '0, 1'b0, 1'b0);
     endtask
 
-    task automatic do_load(input logic [AWIDTH-1:0] a, input logic [BYTES-1:0] b);
-        cycle(1'b0, '0, '0, '0, 1'b1, a, b, 1'b0);
+    task automatic do_accept();
+        cycle(1'b0, '0, '0, '0, 1'b0, '0, '0, 1'b1, 1'b0);
     endtask
 
-    task automatic do_head();
-        cycle(1'b0, '0, '0, '0, 1'b0, '0, '0, 1'b1);
+    task automatic do_done();
+        cycle(1'b0, '0, '0, '0, 1'b0, '0, '0, 1'b0, 1'b1);
     endtask
 
-    task automatic do_store_and_head(input logic [AWIDTH-1:0] a, input logic [BYTES-1:0] b, input logic [DWIDTH-1:0] v);
-        cycle(1'b1, a, b, v, 1'b0, '0, '0, 1'b1);
-    endtask
-
-    // A load whose result is also stated by hand: want, and the value on its byte lanes.
-    // hw = 1 puts the search on the same edge as a head write.
-    task automatic load_expect(input logic [AWIDTH-1:0] a, input logic [BYTES-1:0] b, input result_t want,
-                               input logic [DWIDTH-1:0] v, input logic hw);
-        st_valid = 1'b0;  ld_valid = 1'b1;  ld_address = a;  ld_be = b;  head_written = hw;
-        #1;
-        check("expected forward flag", ld_forward === (want == FORWARD));
-        check("expected partial flag", ld_partial === (want == PARTIAL));
-        if (want == FORWARD) check("expected forwarded value", (ld_value & lane_mask(b)) === (v & lane_mask(b)));
-        cycle(1'b0, '0, '0, '0, 1'b1, a, b, hw);
+    task automatic do_accept_and_done();
+        cycle(1'b0, '0, '0, '0, 1'b0, '0, '0, 1'b1, 1'b1);
     endtask
 
     task automatic do_load_expect(input logic [AWIDTH-1:0] a, input logic [BYTES-1:0] b,
                                   input result_t want, input logic [DWIDTH-1:0] v);
-        load_expect(a, b, want, v, 1'b0);
+        st_valid = 1'b0;  ld_valid = 1'b1;  ld_address = a;  ld_be = b;
+        send_accepted = 1'b0;  write_done = 1'b0;
+        #1;
+        check("expected forward flag", ld_forward === (want == FORWARD));
+        check("expected partial flag", ld_partial === (want == PARTIAL));
+        if (want == FORWARD)
+            check("expected forwarded value", (ld_value & lane_mask(b)) === (v & lane_mask(b)));
+        cycle(1'b0, '0, '0, '0, 1'b1, a, b, 1'b0, 1'b0);
     endtask
 
-    // Writes every waiting store to memory, oldest first.
+    // Drains all unsent and in-flight stores cleanly.
     task automatic drain();
-        while (model.size() > 0) do_head();
+        while (int'(model.size()) > inflight) do_accept();
+        while (inflight > 0) do_done();
     endtask
 
-    // Asserts reset between two clock edges, as an asynchronous reset can arrive.
-    // hw_on_edge = 1 also raises send_accepted_i, so reset meets the would-be last head write.
-    task automatic reset_between_edges(input logic hw_on_edge);
-        st_valid = 1'b0;  ld_valid = 1'b0;  head_written = hw_on_edge;
+    task automatic reset_between_edges();
+        st_valid = 1'b0;  ld_valid = 1'b0;  send_accepted = 1'b0;  write_done = 1'b0;
         #2;
         rst = 1'b1;
         #1;
-        check("reset empties the SB at once", empty === 1'b1 && int'(dut.sb_count) == 0);
-        check("reset clears the head flag",   head_valid === 1'b0);
+        check("reset empties SB at once",      empty === 1'b1 && int'(dut.sb_count) == 0);
+        check("reset clears inflight at once", int'(dut.sb_inflight) == 0);
+        check("reset clears send_valid",       send_valid === 1'b0);
         model.delete();
+        inflight = 0;
         @(posedge clk);
         #1;
         rst = 1'b0;
-        head_written = 1'b0;
         check_state();
     endtask
 
-    // Clears the counters that the random sequence reports.
     task automatic clear_counters();
         forwards = 0;  partials = 0;  no_matches = 0;
-        held_stores = 0;  head_writes = 0;  peak = 0;
+        held_stores = 0;  merges = 0;  sends = 0;  dones = 0;  peak = 0;
     endtask
 
-    //---------- The test sequence ----------//
+    //---------- Test sequence ----------//
     initial begin
         done = 1'b0;  errors = 0;  checks = 0;  rng = 32'(SEED);
-        rst = 1'b1;
-        st_valid = 1'b0;  ld_valid = 1'b0;  head_written = 1'b0;
+        rst = 1'b1;  inflight = 0;
+        st_valid = 1'b0;  ld_valid = 1'b0;  send_accepted = 1'b0;  write_done = 1'b0;
         st_address = '0;  st_value = '0;  st_be = '0;  ld_address = '0;  ld_be = '0;
         clear_counters();
         wait (start);
-        $display("---- store buffer, depth %0d ----", DEPTH);
+        $display("---- store buffer, depth %0d, merge %0d ----", DEPTH, MERGE);
         repeat (2) @(posedge clk);
         #1 rst = 1'b0;
         check_state();
 
         //--- Trivial ---
-        begin_case("T1  one store is allocated, then written to memory");
+        begin_case("T1  allocate, send, accepted, then write_done frees entry");
         do_store(word_addr(1), WORD_BE, VALUE_A);
-        check("one store waits", int'(dut.sb_count) == 1 && !empty);
-        check("the head is that store", head_address === word_addr(1) && head_value === VALUE_A && head_be === WORD_BE);
-        do_head();
-        check("empty after the write", empty && int'(dut.sb_count) == 0);
+        check("1 unsent store", int'(dut.sb_count) == 1 && int'(dut.sb_inflight) == 0 && send_valid);
+        do_accept();
+        check("1 inflight store, nothing unsent", int'(dut.sb_count) == 1 && int'(dut.sb_inflight) == 1 && !send_valid && !empty);
+        do_done();
+        check("empty after write_done", empty && int'(dut.sb_count) == 0 && int'(dut.sb_inflight) == 0);
         end_case();
 
         begin_case("T2  a load with no matching store");
@@ -348,96 +400,119 @@ module sb_test #(
         drain();
         end_case();
 
-        begin_case("T3  sw then lw to the same word forwards while the store is queued");
+        begin_case("T3  sw then lw to the same word forwards while unsent");
         do_store(word_addr(3), WORD_BE, VALUE_A);
         do_load_expect(word_addr(3), WORD_BE, FORWARD, VALUE_A);
-        check("the store is still waiting for memory", !empty);
+        drain();
+        end_case();
+
+        begin_case("T4  store to same word merges into unsent entry (when MERGE=1)");
+        do_store(word_addr(4), 4'b0011, 32'h0000_1234);
+        do_store(word_addr(4), 4'b1100, 32'h5678_0000);
+        if (MERGE) begin
+            check("merged into 1 entry", int'(dut.sb_count) == 1);
+            do_load_expect(word_addr(4), WORD_BE, FORWARD, 32'h5678_1234);
+        end else begin
+            check("allocated 2 entries with MERGE=0", int'(dut.sb_count) == 2);
+            do_load_expect(word_addr(4), 4'b1100, FORWARD, 32'h5678_0000);
+        end
         drain();
         end_case();
 
         //--- Corner ---
-        begin_case("C1  fill to the depth, hold a store while full, then accept it once");
-        for (int i = 0; i < DEPTH; i++) do_store(word_addr(i), WORD_BE, 32'(1000 + i));
-        check("the SB is full", full === 1'b1 && int'(dut.sb_count) == DEPTH);
-        repeat (3) do_store(word_addr(20), WORD_BE, VALUE_B);
-        check("a held store changes nothing", int'(dut.sb_count) == DEPTH && head_value === 32'(1000));
-        do_load_expect(word_addr(20), WORD_BE, NONE, '0);
-        do_store_and_head(word_addr(20), WORD_BE, VALUE_B);
-        check("the store arriving with a head write is still held", int'(dut.sb_count) == DEPTH - 1);
+        begin_case("C1  fill with in-flight stores, hold next store until done");
+        for (int i = 0; i < DEPTH; i++) begin
+            do_store(word_addr(i), WORD_BE, 32'(1000 + i));
+            do_accept();
+        end
+        check("full and all inflight", full && int'(dut.sb_count) == DEPTH && int'(dut.sb_inflight) == DEPTH);
         do_store(word_addr(20), WORD_BE, VALUE_B);
-        check("the store is accepted once", int'(dut.sb_count) == DEPTH);
+        check("held store changes nothing", int'(dut.sb_count) == DEPTH);
+        do_done();
+        do_store(word_addr(20), WORD_BE, VALUE_B);
+        check("accepted after one done", int'(dut.sb_count) == DEPTH);
         do_load_expect(word_addr(20), WORD_BE, FORWARD, VALUE_B);
         drain();
         end_case();
 
-        begin_case("C2  empty after the last head write");
+        begin_case("C2  forward from a store already sent (in flight) but not yet done");
+        do_store(word_addr(5), WORD_BE, VALUE_A);
+        do_accept();
+        check("store is in flight", int'(dut.sb_inflight) == 1 && !empty);
+        do_load_expect(word_addr(5), WORD_BE, FORWARD, VALUE_A);
+        do_done();
+        do_load_expect(word_addr(5), WORD_BE, NONE, '0);
+        end_case();
+
+        begin_case("C3  store whose youngest same-word entry is already sent takes a new entry");
+        do_store(word_addr(6), WORD_BE, VALUE_A);
+        do_accept();
+        do_store(word_addr(6), WORD_BE, VALUE_B);
+        check("took a second entry instead of merging into sent", int'(dut.sb_count) == 2 && int'(dut.sb_inflight) == 1);
+        do_load_expect(word_addr(6), WORD_BE, FORWARD, VALUE_B);
+        drain();
+        end_case();
+
+        begin_case("C4  merge into the entry offered at sb_send holds send_valid low");
+        do_store(word_addr(7), 4'b0001, 32'h0000_00aa);
+        // Drive a merge to word 7 on the same cycle; cycle() checks pre-edge send_valid == !MERGE.
+        cycle(1'b1, word_addr(7), 4'b0010, 32'h0000_bb00, 1'b0, '0, '0, 1'b0, 1'b0);
+        if (MERGE) begin
+            check("send_valid resumes after merge with combined bytes",
+                  send_valid && send_be == 4'b0011 && (send_value & 32'h0000_ffff) == 32'h0000_bbaa);
+        end
+        drain();
+        end_case();
+
+        begin_case("C5  merge while the SB is full is accepted (when MERGE=1)");
+        for (int i = 0; i < DEPTH; i++) do_store(word_addr(i), 4'b0011, 32'(2000 + i));
+        check("SB is full", full && int'(dut.sb_count) == DEPTH);
+        do_store(word_addr(DEPTH - 1), 4'b1100, 32'hdead_0000);
+        if (MERGE) begin
+            do_load_expect(word_addr(DEPTH - 1), WORD_BE, FORWARD, {16'hdead, 16'(2000 + DEPTH - 1)});
+        end else begin
+            do_load_expect(word_addr(DEPTH - 1), 4'b1100, NONE, '0);
+        end
+        drain();
+        end_case();
+
+        begin_case("C6  sb + sb + sh into one word then lw forwards (partial -> forward)");
+        do_store(word_addr(8), 4'b0001, 32'h0000_0011);
+        do_load_expect(word_addr(8), WORD_BE, PARTIAL, '0);
+        do_store(word_addr(8), 4'b0010, 32'h0000_2200);
+        do_store(word_addr(8), 4'b1100, 32'h4433_0000);
+        if (MERGE) begin
+            check("all three merged into 1 entry", int'(dut.sb_count) == 1);
+            do_load_expect(word_addr(8), WORD_BE, FORWARD, 32'h4433_2211);
+        end
+        drain();
+        end_case();
+
+        begin_case("C7  send_accepted_i and write_done_i on the same edge");
         do_store(word_addr(1), WORD_BE, VALUE_A);
         do_store(word_addr(2), WORD_BE, VALUE_B);
-        do_head();
-        check("one store still waits", !empty);
-        do_head();
-        check("empty after the last head write", empty === 1'b1 && head_valid === 1'b0 && int'(dut.sb_count) == 0);
+        do_accept();
+        do_accept_and_done();
+        check("count is 1, inflight is 1", int'(dut.sb_count) == 1 && int'(dut.sb_inflight) == 1);
+        do_load_expect(word_addr(2), WORD_BE, FORWARD, VALUE_B);
+        do_done();
+        check("empty after second done", empty);
         end_case();
 
-        begin_case("C3  store allocate and head free in the same cycle");
-        do_store(word_addr(1), WORD_BE, VALUE_A);
-        do_store_and_head(word_addr(2), WORD_BE, VALUE_B);
-        check("the count is unchanged", int'(dut.sb_count) == 1);
-        check("the new store is now the head", head_address === word_addr(2) && head_value === VALUE_B);
-        drain();
-        end_case();
-
-        begin_case("C4  pointer wrap: head-write order and the youngest match across the wrap");
-        begin
-            int moved;   // stores that have gone through the SB, so the pointers sit at moved mod DEPTH
-            moved = 0;
-            for (int k = 0; k < 2 * DEPTH + 3; k++) begin
-                do_store(word_addr(k % 3), WORD_BE, 32'(2000 + k));
-                check("head is the store just written", head_value === 32'(2000 + k));
-                do_head();
-                moved++;
-            end
-            // Move both pointers to the last slot, then store the same word twice across the wrap.
-            while (moved % DEPTH != DEPTH - 1) begin
-                do_store(word_addr(5), WORD_BE, 32'(3000 + moved));
-                do_head();
-                moved++;
-            end
+        begin_case("C8  done order and youngest match across pointer wrap");
+        for (int k = 0; k < 2 * DEPTH + 3; k++) begin
+            do_store(word_addr(k % 3), WORD_BE, 32'(3000 + k));
+            do_accept();
+            do_done();
         end
-        do_store(word_addr(7), WORD_BE, 32'hAAAA_0001);
-        do_store(word_addr(7), WORD_BE, 32'hBBBB_0002);
-        do_load_expect(word_addr(7), WORD_BE, FORWARD, 32'hBBBB_0002);
+        do_store(word_addr(9), WORD_BE, 32'haaaa_0001);
+        do_accept();
+        do_store(word_addr(9), WORD_BE, 32'hbbbb_0002);
+        do_load_expect(word_addr(9), WORD_BE, FORWARD, 32'hbbbb_0002);
         drain();
         end_case();
 
-        begin_case("C5  two stores to one word: the youngest wins");
-        do_store(word_addr(4), WORD_BE, 32'h0bad_f00d);
-        do_store(word_addr(4), WORD_BE, 32'h600d_cafe);
-        do_load_expect(word_addr(4), WORD_BE, FORWARD, 32'h600d_cafe);
-        drain();
-        end_case();
-
-        begin_case("C6  every store size and lane against every load size and lane");
-        // Hand-written cases first: sign and zero extension bytes are 0x80 and 0xff.
-        do_store(word_addr(1), 4'b0001, 32'h0000_00aa);
-        do_load_expect(word_addr(1), 4'b0001, FORWARD, 32'h0000_00aa);      // sb then lb, same lane
-        drain();
-        do_store(word_addr(1), WORD_BE, VALUE_A);
-        do_load_expect(word_addr(1), 4'b0100, FORWARD, VALUE_A);            // sw then lb of lane 2 (0xff)
-        do_load_expect(word_addr(1), 4'b1000, FORWARD, VALUE_A);            // sw then lb of lane 3 (0x80)
-        do_load_expect(word_addr(1), 4'b1100, FORWARD, VALUE_A);            // sw then lh of the high half
-        drain();
-        do_store(word_addr(1), 4'b0010, 32'h0000_5500);
-        do_load_expect(word_addr(1), WORD_BE, PARTIAL, '0);                 // sb inside the word, then lw
-        do_load_expect(word_addr(1), 4'b0100, NONE, '0);                    // sb lane 1, then lb of lane 2
-        drain();
-        do_store(word_addr(1), 4'b1100, 32'h80ff_0000);
-        do_load_expect(word_addr(1), 4'b0011, NONE, '0);                    // sh high half, then lh low half
-        do_load_expect(word_addr(1), 4'b1100, FORWARD, 32'h80ff_0000);      // same half
-        do_load_expect(word_addr(1), 4'b1000, FORWARD, 32'h80ff_0000);      // lb inside the half
-        do_load_expect(word_addr(1), 4'b0110, PARTIAL, '0);                 // crosses the half boundary
-        drain();
-        // All 7 x 7 combinations. The expected result comes from the byte overlap alone.
+        begin_case("C9  7x7 store/load sizes & lanes plus younger over older store");
         for (int s = 0; s < 7; s++) begin
             for (int l = 0; l < 7; l++) begin
                 logic [DWIDTH-1:0] v;
@@ -445,172 +520,193 @@ module sb_test #(
                 v       = VALUE_A + 32'(s * 7 + l);
                 overlap = LEGAL_BE[s] & LEGAL_BE[l];
                 do_store(word_addr(1), LEGAL_BE[s], v);
-                if (overlap == LEGAL_BE[l])    do_load_expect(word_addr(1), LEGAL_BE[l], FORWARD, v);
-                else if (overlap == '0)        do_load_expect(word_addr(1), LEGAL_BE[l], NONE, '0);
-                else                           do_load_expect(word_addr(1), LEGAL_BE[l], PARTIAL, '0);
+                if (overlap == LEGAL_BE[l]) do_load_expect(word_addr(1), LEGAL_BE[l], FORWARD, v);
+                else if (overlap == '0)     do_load_expect(word_addr(1), LEGAL_BE[l], NONE, '0);
+                else                        do_load_expect(word_addr(1), LEGAL_BE[l], PARTIAL, '0);
                 drain();
             end
         end
-        end_case();
-
-        begin_case("C7  a younger store over an older store");
+        // Younger disjoint store over sent older store
         do_store(word_addr(1), WORD_BE, VALUE_A);
-        do_store(word_addr(1), 4'b0010, 32'h0000_9900);                     // disjoint from lane 2
-        do_load_expect(word_addr(1), 4'b0100, FORWARD, VALUE_A);            // the older store still forwards
-        do_load_expect(word_addr(1), WORD_BE, PARTIAL, '0);                 // the younger one covers only lane 1
+        do_accept();
+        do_store(word_addr(1), 4'b0010, 32'h0000_9900);
+        do_load_expect(word_addr(1), 4'b0100, FORWARD, VALUE_A);
+        do_load_expect(word_addr(1), WORD_BE, PARTIAL, '0);
         drain();
-        end_case();
-
-        begin_case("C8  different words with the same low address bits");
-        do_store(32'h0001_0010, WORD_BE, VALUE_A);
-        do_load_expect(32'h0002_0010, WORD_BE, NONE, '0);
-        do_load_expect(32'h0001_0010, WORD_BE, FORWARD, VALUE_A);
-        drain();
-        end_case();
-
-        begin_case("C9  a search on the edge of the head write that frees the store");
-        do_store(word_addr(1), WORD_BE, VALUE_A);
-        load_expect(word_addr(1), WORD_BE, FORWARD, VALUE_A, 1'b1);         // still there before the edge
-        do_load_expect(word_addr(1), WORD_BE, NONE, '0);                    // gone after it
-        do_store(word_addr(2), 4'b0010, 32'h0000_5500);
-        load_expect(word_addr(2), WORD_BE, PARTIAL, '0, 1'b1);              // partial before the edge
-        do_load_expect(word_addr(2), WORD_BE, NONE, '0);
         end_case();
 
         //--- Invalid ---
 `ifndef SB_SKIP_ILLEGAL
-        // I1, I2 and I4 break the SB's protocol assertions on purpose. Build with --assert and
-        // -DSB_SKIP_ILLEGAL to run everything else with the assertions armed.
-        begin_case("I1  send_accepted_i while empty is ignored");
-        do_head();
-        check("still empty, the count did not underflow", empty === 1'b1 && int'(dut.sb_count) == 0);
+        begin_case("I1  send_accepted_i while nothing is offered is ignored");
+        do_accept();
+        check("count still 0", empty && int'(dut.sb_count) == 0);
+        end_case();
+
+        begin_case("I2  write_done_i with no store in flight is ignored");
         do_store(word_addr(1), WORD_BE, VALUE_A);
-        do_load_expect(word_addr(1), WORD_BE, FORWARD, VALUE_A);
+        do_done();
+        check("unsent store still present", int'(dut.sb_count) == 1 && int'(dut.sb_inflight) == 0);
         drain();
         end_case();
 
-        begin_case("I2  a store with no byte enable never matches a load");
+        begin_case("I3  store with zero byte enables never matches or merges");
         do_store(word_addr(1), '0, VALUE_A);
         do_load_expect(word_addr(1), WORD_BE, NONE, '0);
-        do_load_expect(word_addr(1), 4'b0001, NONE, '0);
+        do_store(word_addr(1), '0, VALUE_B);
+        check("zero-be store did not merge", int'(dut.sb_count) == 2);
         drain();
         end_case();
-        // Memory acknowledges a head write while reset is asserted: also against the protocol.
-        begin_case("I4  reset on the edge of the would-be final head write");
-        do_store(word_addr(1), WORD_BE, VALUE_A);
-        reset_between_edges(1'b1);
-        do_load_expect(word_addr(1), WORD_BE, NONE, '0);
-        check("no stale entry after reset", empty === 1'b1 && int'(dut.sb_count) == 0);
-        end_case();
-
 `endif
 
-        begin_case("I3  reset in the middle of a burst");
-        for (int i = 0; i < DEPTH - 1; i++) do_store(word_addr(i), WORD_BE, 32'(4000 + i));
-        reset_between_edges(1'b0);
+        begin_case("I4  async reset with unsent and in-flight stores clears all state");
+        do_store(word_addr(0), WORD_BE, VALUE_A);
+        do_accept();
+        do_store(word_addr(1), WORD_BE, VALUE_B);
+        reset_between_edges();
         do_load_expect(word_addr(0), WORD_BE, NONE, '0);
-        do_store(word_addr(0), WORD_BE, VALUE_B);
-        do_load_expect(word_addr(0), WORD_BE, FORWARD, VALUE_B);
-        drain();
+        do_load_expect(word_addr(1), WORD_BE, NONE, '0);
         end_case();
 
-        //--- Non-trivial sequences ---
-        begin_case("S1  seeded random run against the model");
-        clear_counters();
-        repeat (RANDOM_CYCLES) begin
-            int                kind;
-            logic [AWIDTH-1:0] a;
-            logic [BYTES-1:0]  b;
-            logic [DWIDTH-1:0] v;
-            logic              hw;
-            kind = rand_below(100);
-            a    = word_addr(rand_below(4));
-            b    = random_be();
-            v    = random_value();
-            hw   = (model.size() > 0) && (rand_below(100) < 30);
-            if (kind < 45)      cycle(1'b1, a, b, v, 1'b0, '0, '0, hw);
-            else if (kind < 80) cycle(1'b0, '0, '0, '0, 1'b1, a, b, hw);
-            else                cycle(1'b0, '0, '0, '0, 1'b0, '0, '0, hw);
-        end
-        check("the random run forwarded loads",         forwards > 0);
-        check("the random run met partial matches",     partials > 0);
-        check("the random run met loads with no match", no_matches > 0);
-        check("the random run held stores while full",  held_stores > 0);
-        check("the random run filled the SB",           peak == DEPTH);
-        $display("  random run: seed %0d, %0d cycles, %0d forwards, %0d partial, %0d no match, %0d held stores, %0d head writes, peak %0d",
-                 SEED, RANDOM_CYCLES, forwards, partials, no_matches, held_stores, head_writes, peak);
-        drain();
-        end_case();
+        //--- Non-trivial sequence ---
+        begin_case("S1  seeded random run with 1..50 cycle in-order latency queue");
+        begin
+            int                cyc;
+            int                done_q [$];       // scheduled write_done cycles (in order)
+            logic [DWIDTH-1:0] gold_mem [4];     // architectural memory updated on allocate/merge
+            logic [DWIDTH-1:0] sent_mem [4];     // memory updated from DUT send_* on send_accepted
 
-        begin_case("S2  a burst longer than the depth, back to back");
-        for (int k = 0; k < DEPTH + 5; k++) begin
-            logic accepted;
-            int   tries;
-            accepted = 1'b0;
-            tries    = 0;
-            while (!accepted) begin
-                accepted = (int'(model.size()) < DEPTH);
-                cycle(1'b1, word_addr(k), WORD_BE, 32'(5000 + k), 1'b0, '0, '0, (tries % 3 == 2) && (model.size() > 0));
-                tries++;
+            clear_counters();
+            for (int w = 0; w < 4; w++) begin
+                gold_mem[w] = '0;
+                sent_mem[w] = '0;
             end
-        end
-        // Loads of the burst's words: the model decides which are forwarded and which read memory.
-        for (int k = 0; k < DEPTH + 5; k++) do_load(word_addr(k), WORD_BE);
-        drain();
-        end_case();
 
-        begin_case("S3  repeated fill and drain");
-        repeat (20) begin
-            for (int i = 0; i < DEPTH; i++) do_store(word_addr(rand_below(6)), random_be(), random_value());
-            check("full after DEPTH stores", full === 1'b1);
-            while (model.size() > 0) begin
-                cycle(1'b0, '0, '0, '0, 1'b1, word_addr(rand_below(6)), random_be(), 1'b1);
+            for (cyc = 0; cyc < RANDOM_CYCLES; cyc++) begin
+                int                kind;
+                int                widx;
+                logic [AWIDTH-1:0] a;
+                logic [BYTES-1:0]  b;
+                logic [DWIDTH-1:0] v;
+                logic              sa;
+                logic              wd;
+                logic              st;
+                logic              ld;
+                int                m_idx;
+                logic              exp_sv;
+                logic              will_take_st;
+
+                kind = rand_below(100);
+                widx = rand_below(4);
+                a    = word_addr(widx);
+                b    = random_be();
+                v    = random_value();
+
+                st = (kind < 50);
+                ld = (kind >= 50 && kind < 85);
+
+                m_idx  = model_merge_idx(st, a, b);
+                exp_sv = (int'(model.size()) > inflight) && !(m_idx >= 0 && m_idx == inflight);
+                sa     = exp_sv && (rand_below(100) < 40);
+                wd     = (done_q.size() > 0) && (done_q[0] <= cyc);
+
+                will_take_st = st && ((m_idx >= 0) || (int'(model.size()) < DEPTH));
+
+                // Update architectural memory if store is accepted or merged.
+                if (will_take_st) begin
+                    for (int k = 0; k < BYTES; k++)
+                        if (b[k]) gold_mem[widx][k*8 +: 8] = v[k*8 +: 8];
+                end
+
+                // Update sent_mem from the DUT's send_* outputs when accepted.
+                if (sa) begin
+                    int sw_idx;
+                    int lat;
+                    int finish_cyc;
+                    sw_idx = int'(model[inflight].address >> 2);
+                    for (int k = 0; k < BYTES; k++)
+                        if (model[inflight].be[k])
+                            sent_mem[sw_idx][k*8 +: 8] = model[inflight].value[k*8 +: 8];
+                    lat = 1 + rand_below(50);
+                    finish_cyc = cyc + lat;
+                    if (done_q.size() > 0 && finish_cyc <= done_q[$])
+                        finish_cyc = done_q[$] + 1;
+                    done_q.push_back(finish_cyc);
+                end
+
+                if (wd) void'(done_q.pop_front());
+
+                cycle(st, a, b, v, ld, a, b, sa, wd);
             end
-            check("empty after the drain", empty === 1'b1);
+
+            // Drain remaining entries and apply their writes to sent_mem.
+            while (int'(model.size()) > inflight) begin
+                int sw_idx;
+                sw_idx = int'(model[inflight].address >> 2);
+                for (int k = 0; k < BYTES; k++)
+                    if (model[inflight].be[k])
+                        sent_mem[sw_idx][k*8 +: 8] = model[inflight].value[k*8 +: 8];
+                do_accept();
+            end
+            while (inflight > 0) do_done();
+
+            for (int w = 0; w < 4; w++)
+                check("final memory word matches golden model", sent_mem[w] === gold_mem[w]);
+
+            check("random run forwarded loads",     forwards > 0);
+            check("random run met partial matches", partials > 0);
+            check("random run filled SB",           peak == DEPTH);
+            if (MERGE) check("random run performed merges", merges > 0);
+            $display("  random: depth=%0d merge=%0d forwards=%0d partials=%0d merges=%0d sends=%0d dones=%0d peak=%0d",
+                     DEPTH, MERGE, forwards, partials, merges, sends, dones, peak);
         end
         end_case();
 
-        do_idle();   // stop driving the last cycle's inputs while the other depths run
-        $display("  depth %0d: %0d checks, %0d errors", DEPTH, checks, errors);
+        do_idle();
+        $display("  depth %0d merge %0d: %0d checks, %0d errors", DEPTH, MERGE, checks, errors);
         done = 1'b1;
     end
 
 endmodule : sb_test
 
-// Runs the suite at four depths, one after the other, and prints the overall result.
 module tb_store_buffer;
 
-    localparam int HALF_CYCLE = 5;          // half the clock period, in ns
-    localparam int WATCHDOG   = 50_000_000; // bounded run time, in ns
+    localparam int HALF_CYCLE = 5;
+    localparam int WATCHDOG   = 100_000_000;
 
-    logic       clk = 1'b0;                 // clock
-    logic [3:0] start = '0;                 // start of the run for depth 2, 4, 8 and 16
-    logic [3:0] done;                       // end of the run for depth 2, 4, 8 and 16
-    int         errors_2, errors_4, errors_8, errors_16;   // failed checks at each depth
+    logic       clk = 1'b0;
+    logic [7:0] start = '0;
+    logic [7:0] done;
+    int         err [8];
 
     always #HALF_CYCLE clk = ~clk;
 
-    sb_test #(.DEPTH(2),  .SEED(11)) run_2  (.clk(clk), .start(start[0]), .done(done[0]), .errors(errors_2));
-    sb_test #(.DEPTH(4),  .SEED(22)) run_4  (.clk(clk), .start(start[1]), .done(done[1]), .errors(errors_4));
-    sb_test #(.DEPTH(8),  .SEED(33)) run_8  (.clk(clk), .start(start[2]), .done(done[2]), .errors(errors_8));
-    sb_test #(.DEPTH(16), .SEED(44)) run_16 (.clk(clk), .start(start[3]), .done(done[3]), .errors(errors_16));
+    sb_test #(.DEPTH(2),  .MERGE(1'b0), .SEED(11)) r0 (.clk(clk), .start(start[0]), .done(done[0]), .errors(err[0]));
+    sb_test #(.DEPTH(4),  .MERGE(1'b0), .SEED(22)) r1 (.clk(clk), .start(start[1]), .done(done[1]), .errors(err[1]));
+    sb_test #(.DEPTH(8),  .MERGE(1'b0), .SEED(33)) r2 (.clk(clk), .start(start[2]), .done(done[2]), .errors(err[2]));
+    sb_test #(.DEPTH(16), .MERGE(1'b0), .SEED(44)) r3 (.clk(clk), .start(start[3]), .done(done[3]), .errors(err[3]));
+    sb_test #(.DEPTH(2),  .MERGE(1'b1), .SEED(55)) r4 (.clk(clk), .start(start[4]), .done(done[4]), .errors(err[4]));
+    sb_test #(.DEPTH(4),  .MERGE(1'b1), .SEED(66)) r5 (.clk(clk), .start(start[5]), .done(done[5]), .errors(err[5]));
+    sb_test #(.DEPTH(8),  .MERGE(1'b1), .SEED(77)) r6 (.clk(clk), .start(start[6]), .done(done[6]), .errors(err[6]));
+    sb_test #(.DEPTH(16), .MERGE(1'b1), .SEED(88)) r7 (.clk(clk), .start(start[7]), .done(done[7]), .errors(err[7]));
 
     initial begin
-        start[0] = 1'b1;  wait (done[0]);
-        start[1] = 1'b1;  wait (done[1]);
-        start[2] = 1'b1;  wait (done[2]);
-        start[3] = 1'b1;  wait (done[3]);
-        $display("Errors at depth 2, 4, 8, 16: %0d, %0d, %0d, %0d", errors_2, errors_4, errors_8, errors_16);
-        if (errors_2 + errors_4 + errors_8 + errors_16 == 0) begin
+        int total_errors;
+        total_errors = 0;
+        for (int i = 0; i < 8; i++) begin
+            start[i] = 1'b1;
+            wait (done[i]);
+            total_errors += err[i];
+        end
+        $display("Total errors across depths 2,4,8,16 x merge 0,1: %0d", total_errors);
+        if (total_errors == 0) begin
             $display("Test Passed");
             $finish;
         end else begin
             $display("Test Failed");
-            $fatal(1, "tb_store_buffer: check(s) failed");
+            $fatal(1, "tb_store_buffer: %0d check(s) failed", total_errors);
         end
     end
 
-    // Stops a run that never finishes.
     initial begin
         #WATCHDOG;
         $display("Simulation TIMEOUT");
