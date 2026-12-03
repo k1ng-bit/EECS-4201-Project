@@ -1,24 +1,35 @@
 
-/* RV32I execute-stage ALU and branch decision logic. */
+/*
+ * Module: alu (execute stage)
+ *
+ * Description:
+ * RV32I execute-stage ALU and branch decision logic.
+ * Maps to Lecture-6 datapath signals: ALUSel (alusel_i), BrEq (breq),
+ * BrLt (brlt), and branch taken resolution (brtaken_o).
+ *
+ * TODO: Add support for RV32M multiply/divide operations as a future extension.
+ * TODO: Share the branch target adder with the main ALU adder to reduce area.
+ */
 `include "constants.svh"
 
 module alu #(
-    parameter int DWIDTH = 32,
-    parameter int AWIDTH = 32
+    parameter int DWIDTH = 32,   // data path width in bits
+    parameter int AWIDTH = 32    // instruction address width in bits
 )(
-    input logic [AWIDTH-1:0] pc_i,
-    input logic [DWIDTH-1:0] rs1_i,
-    input logic [DWIDTH-1:0] rs2_i,
-    input logic [2:0] funct3_i,
-    input logic [6:0] funct7_i,
-    input logic [6:0] opcode_i,
-    input logic [DWIDTH-1:0] imm_i,
-    input logic [3:0] alusel_i,
-    output logic [DWIDTH-1:0] res_o,
-    output logic brtaken_o
+    input  logic [AWIDTH-1:0] pc_i,      // PC of the instruction in EX
+    input  logic [DWIDTH-1:0] rs1_i,     // source operand 1 (ASel input)
+    input  logic [DWIDTH-1:0] rs2_i,     // source operand 2 (BSel input)
+    input  logic [2:0]        funct3_i,  // funct3 field for branch condition
+    input  logic [6:0]        funct7_i,  // funct7 field (reserved for extensions)
+    input  logic [6:0]        opcode_i,  // opcode field for address/branch selection
+    input  logic [DWIDTH-1:0] imm_i,     // sign-extended immediate from igen
+    input  logic [3:0]        alusel_i,  // Lecture-6 ALUSel operation code
+    output logic [DWIDTH-1:0] res_o,     // ALU result or branch/jump target
+    output logic              brtaken_o  // 1 when a B-type branch is taken
 );
 
-    logic breq, brlt;
+    logic breq;   // Lecture-6 BrEq: 1 when rs1_i == rs2_i
+    logic brlt;   // Lecture-6 BrLt: 1 when rs1_i < rs2_i (signed or unsigned)
 
     branch_control #(.DWIDTH(DWIDTH)) bc (
         .opcode_i(opcode_i),
@@ -77,8 +88,8 @@ module alu #(
             `ALU_SLL:  alu_result = a << b[4:0];
             `ALU_SRL:  alu_result = a >> b[4:0];
             `ALU_SRA:  alu_result = $signed(a) >>> b[4:0];
-            `ALU_SLT:  alu_result = ($signed(a) < $signed(b));
-            `ALU_SLTU: alu_result = (a < b);
+            `ALU_SLT:  alu_result = {{(DWIDTH-1){1'b0}}, ($signed(a) < $signed(b))};
+            `ALU_SLTU: alu_result = {{(DWIDTH-1){1'b0}}, (a < b)};
             default:   alu_result = '0;
         endcase
     endfunction

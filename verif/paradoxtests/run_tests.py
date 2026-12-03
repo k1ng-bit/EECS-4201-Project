@@ -16,6 +16,24 @@ NAMES = [
     "x0_hazard",
 ]
 
+LISTING_NAMES = [
+    "5-stage-pipeline",
+    "br-taken",
+    "load-use-stall",
+    "mx-bypass-rs1-alu",
+    "mx-bypass-rs1-brcomp",
+    "mx-bypass-rs2-alu",
+    "mx-bypass-rs2-brcomp",
+    "wd-stall",
+    "wm-bypass-rs2-mem",
+    "wx-bypass-rs1-alu",
+    "wx-bypass-rs1-brcomp",
+    "wx-bypass-rs2-alu",
+    "wx-bypass-rs2-brcomp",
+]
+
+ALL_NAMES = NAMES + LISTING_NAMES
+
 
 def command(args, log=None):
     result = subprocess.run(
@@ -102,8 +120,8 @@ def build_images():
 
 
 def run_tests():
-    """Compile the testbench and run all five Paradox functional tests."""
-    for name in NAMES:
+    """Compile the testbench and run all Paradox and pipeline listing tests."""
+    for name in ALL_NAMES:
         image = TESTS / f"{name}.x"
 
         if not image.exists():
@@ -143,7 +161,7 @@ def run_tests():
     ], OUT / "compile.log")
 
     # Run each test with its own memory image.
-    for name in NAMES:
+    for name in ALL_NAMES:
         output = command([
             obj / "Vtb_paradoxtests",
             "+TEST=" + name,
@@ -158,7 +176,7 @@ def run_tests():
 
         print(f"PASS: {name}")
 
-    print("All five Paradox functional tests passed.")
+    print(f"All {len(ALL_NAMES)} Paradox and pipeline listing tests passed.")
 
 
 if __name__ == "__main__":

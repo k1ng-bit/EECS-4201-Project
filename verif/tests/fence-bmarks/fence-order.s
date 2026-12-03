@@ -35,8 +35,16 @@ _start:
     fence rw, rw
 
     li   x1, 1
+    nop
+    nop
+    nop
+    nop
     ecall
 
 fail:
     li   x1, 0
+    nop
+    nop
+    nop
+    nop
     ecall

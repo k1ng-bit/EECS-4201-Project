@@ -1,30 +1,36 @@
 
 /*
  * Module: decode
- * Description: Decode stage
+ *
+ * Description:
+ * RV32I instruction decode stage. Extracts opcode, register indices
+ * (rd, rs1, rs2), funct3, funct7, shift amount, and sign-extended immediate.
+ *
+ * TODO: Remove unused clk/rst ports once all standalone testbenches drop them.
+ * TODO: Add RV32C compressed instruction decompression as a future extension.
  */
 
 `include "constants.svh"
 
 module decode #(
-    parameter int DWIDTH = 32,
-    parameter int AWIDTH = 32
+    parameter int DWIDTH = 32,   // data and instruction width in bits
+    parameter int AWIDTH = 32    // program counter width in bits
 )(
-    input logic clk,
-    input logic rst,
-    input logic [DWIDTH-1:0] insn_i,
-    input logic [AWIDTH-1:0] pc_i,
+    input  logic              clk,       // clock (unused in combinational decode)
+    input  logic              rst,       // reset (unused in combinational decode)
+    input  logic [DWIDTH-1:0] insn_i,    // fetched 32-bit instruction
+    input  logic [AWIDTH-1:0] pc_i,      // PC of the fetched instruction
 
-    output logic [AWIDTH-1:0] pc_o,
-    output logic [DWIDTH-1:0] insn_o,
-    output logic [6:0] opcode_o,
-    output logic [4:0] rd_o,
-    output logic [4:0] rs1_o,
-    output logic [4:0] rs2_o,
-    output logic [6:0] funct7_o,
-    output logic [2:0] funct3_o,
-    output logic [4:0] shamt_o,
-    output logic [DWIDTH-1:0] imm_o
+    output logic [AWIDTH-1:0] pc_o,      // passthrough PC
+    output logic [DWIDTH-1:0] insn_o,    // passthrough instruction
+    output logic [6:0]        opcode_o,  // opcode field insn[6:0]
+    output logic [4:0]        rd_o,      // destination register index (0 if none)
+    output logic [4:0]        rs1_o,     // source register 1 index (0 if unused)
+    output logic [4:0]        rs2_o,     // source register 2 index (0 if unused)
+    output logic [6:0]        funct7_o,  // funct7 field insn[31:25]
+    output logic [2:0]        funct3_o,  // funct3 field insn[14:12]
+    output logic [4:0]        shamt_o,   // shift amount insn[24:20]
+    output logic [DWIDTH-1:0] imm_o      // sign-extended immediate from igen
 );
 
     // Pass the instruction and program counter forward.

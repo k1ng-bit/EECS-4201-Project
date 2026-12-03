@@ -31,7 +31,9 @@ USER_DEFINE_FLAGS := $(foreach define,$(DEFINES),-D$(define))
 # --- TRACING CONFIGURATION ---
 TRACE_FLAGS :=
 
-ifeq ($(TRACE),1)
+ifeq ($(TRACE),0)
+    TRACE_FLAGS += -DNO_WAVES
+else ifeq ($(TRACE),1)
     TRACE_FLAGS += --trace
 else ifeq ($(TRACE),2)
     TRACE_FLAGS += --trace --trace-structs --trace-depth 99
@@ -92,8 +94,8 @@ compile-tb: $(SIM_DIR)
 		echo "------------------------------------------------------------"; \
 	fi
 	@mkdir -p "$(OBJ_DIR)"
-	@$(VERILATOR) -sv --cc --exe $(EXTRA_FLAGS) \
-		$(TIMEOUT_FLAG) $(USER_DEFINE_FLAGS) \
+	@$(VERILATOR) -sv --cc --exe -j 0 \
+		$(TIMEOUT_FLAG) $(USER_DEFINE_FLAGS) $(EXTRA_FLAGS) \
 		--timing \
 		$(TRACE_FLAGS) \
 		--timescale 1ns/1ps \
@@ -148,7 +150,8 @@ run-all: $(SIM_DIR)
 ifeq ($(TEST_DIR),)
 	@$(MAKE) --no-print-directory sim-all
 else
-	@LOG_FILE="$(VERIF_DIR)/_results.txt"; \
+	@rm -rf "$(OBJ_DIR)"; \
+	LOG_FILE="$(VERIF_DIR)/_results.txt"; \
 	printf "%s\n" "---------------------------------------------------------------------------------------------------" >> "$$LOG_FILE"; \
 	printf "Test Directory: %-30s Date: %s\n" "$(TEST_DIR)" "$$(date '+%Y-%m-%d %H:%M:%S')" >> "$$LOG_FILE"; \
 	printf "%-30s %-20s %-8s %-12s %-8s %-10s %-6s\n" "Test Name:" "Date/Time:" "Result:" "Cycles:" "Stalls:" "Squashed:" "CPI:" >> "$$LOG_FILE"; \
@@ -158,22 +161,24 @@ else
 		name=$$(basename "$${xfile%.x}"); \
 		echo ""; \
 		echo "  >> Simulating: $$name"; \
-		TEST_OBJ_DIR="$(VERIF_DIR)/obj_dir_$(TEST_DIR)_$${name}"; \
-		rm -rf "$$TEST_OBJ_DIR"; \
+		rm -rf "$(OBJ_DIR)"; \
 		$(MAKE) --no-print-directory run \
 			TEST_DIR="$(TEST_DIR)" TEST="$$name" \
-			OBJ_DIR="$$TEST_OBJ_DIR" \
+			OBJ_DIR="$(OBJ_DIR)" \
 			TRACE="$(TRACE)" TIMEOUT="$(TIMEOUT)" DEFINES="$(DEFINES)" \
 			QUIET_BUILD=1 || exit 1; \
 	done
+endif
 
 # --- SIMULATION TARGETS ---
 sim:
-ifndef TEST_DIR
-	$(error TEST_DIR is required. Usage: make sim TEST_DIR=<folder> [TEST=<name>] [TRACE=0|1|2])
-endif
+	@if [ -z "$(TEST_DIR)" ]; then \
+		echo "ERROR: TEST_DIR is required. Usage: make sim TEST_DIR=<folder> [TEST=<name>] [TRACE=0|1|2]"; \
+		exit 1; \
+	fi
 	@if [ -z "$(TEST)" ]; then \
 		$(MAKE) --no-print-directory run-all TEST_DIR="$(TEST_DIR)" \
+			OBJ_DIR="$(OBJ_DIR)" \
 			TRACE="$(TRACE)" TIMEOUT="$(TIMEOUT)" DEFINES="$(DEFINES)"; \
 	else \
 		rm -rf "$(OBJ_DIR)"; \
@@ -192,9 +197,10 @@ sim-all:
 		echo "========================================"; \
 		echo "Test folder: $$dir"; \
 		echo "========================================"; \
+		rm -rf "$(OBJ_DIR)"; \
 		$(MAKE) --no-print-directory run-all \
 			TEST_DIR="$$dir" \
-			OBJ_DIR="$(VERIF_DIR)/obj_dir_$$dir" \
+			OBJ_DIR="$(OBJ_DIR)" \
 			TRACE="$(TRACE)" TIMEOUT="$(TIMEOUT)" DEFINES="$(DEFINES)" || exit 1; \
 	done
 
@@ -217,12 +223,13 @@ tb-%: $(SIM_DIR)
 		exit 1; \
 	fi; \
 	rm -rf "$$TB_OBJ_DIR"; \
-	$(VERILATOR) --binary -sv \
+	$(VERILATOR) --binary -sv -j 0 \
 		--timing \
 		$(TIMEOUT_FLAG) $(USER_DEFINE_FLAGS) \
 		$(TRACE_FLAGS) \
 		--timescale 1ns/1ps \
 		-y "$(DESIGN_DIR)" \
+		-v "$(DESIGN_DIR)/execute.sv" \
 		+librescan \
 		-I"$(DESIGN_DIR)" \
 		-I"$(VERIF_DIR)" \

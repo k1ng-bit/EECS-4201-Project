@@ -3,30 +3,36 @@
  * Module: control
  *
  * Description:
- * Decodes RV32I instructions and generates the control signals.
- * FENCE is identified separately for the hazard unit.
+ * Decodes RV32I instructions and generates Lecture-6 control signals:
+ * PCSel (pcsel_o), ImmSel (immsel_o), RegWEn (regwren_o), ASel/BSel
+ * source enables (rs1sel_o, rs2sel_o), MemRW (memren_o, memwren_o),
+ * WBSel (wbsel_o), and ALUSel (alusel_o). FENCE is identified separately
+ * via is_fence_o for the hazard unit.
+ *
+ * TODO: Decode FENCE.I and CSR/system instructions if privileged ISA is added.
+ * TODO: Flag illegal opcodes as traps once exception handling is implemented.
  */
 
 `include "constants.svh"
 
 module control #(
-    parameter int DWIDTH = 32
+    parameter int DWIDTH = 32   // instruction width in bits
 )(
-    input  logic [DWIDTH-1:0] insn_i,
-    input  logic [6:0] opcode_i,
-    input  logic [6:0] funct7_i,
-    input  logic [2:0] funct3_i,
+    input  logic [DWIDTH-1:0] insn_i,      // full 32-bit instruction word
+    input  logic [6:0]        opcode_i,    // opcode field insn[6:0]
+    input  logic [6:0]        funct7_i,    // funct7 field insn[31:25]
+    input  logic [2:0]        funct3_i,    // funct3 field insn[14:12]
 
-    output logic pcsel_o,
-    output logic immsel_o,
-    output logic regwren_o,
-    output logic rs1sel_o,
-    output logic rs2sel_o,
-    output logic memren_o,
-    output logic memwren_o,
-    output logic [1:0] wbsel_o,
-    output logic [3:0] alusel_o,
-    output logic is_fence_o
+    output logic              pcsel_o,     // Lecture-6 PCSel: 1 for JAL/JALR redirect
+    output logic              immsel_o,    // Lecture-6 ImmSel: 1 when ALU uses immediate
+    output logic              regwren_o,   // Lecture-6 RegWEn: 1 to write rd
+    output logic              rs1sel_o,    // 1 when instruction reads rs1 (for hazard check)
+    output logic              rs2sel_o,    // 1 when instruction reads rs2 (for hazard check)
+    output logic              memren_o,    // Lecture-6 MemRW (read): 1 for loads
+    output logic              memwren_o,   // Lecture-6 MemRW (write): 1 for stores
+    output logic [1:0]        wbsel_o,     // Lecture-6 WBSel: 00=ALU, 01=MEM, 10=PC+4, 11=IMM
+    output logic [3:0]        alusel_o,    // Lecture-6 ALUSel operation code
+    output logic              is_fence_o   // 1 for RV32I FENCE (triggers SB drain stall)
 );
 
     // Decode R-type register-register ALU instructions.

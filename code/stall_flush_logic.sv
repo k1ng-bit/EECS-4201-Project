@@ -34,6 +34,9 @@
  *
  * "Hold" means disable a pipeline register.
  * "NOP" means insert a no-operation instruction.
+ *
+ * TODO: Add EX/MEM and MEM/WB data forwarding paths to remove RAW stalls.
+ * TODO: Support FENCE.I instruction-cache synchronization when I$ is added.
  */
 
 module stall_flush_logic (
