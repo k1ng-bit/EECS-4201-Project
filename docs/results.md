@@ -50,3 +50,23 @@ Cycles (with `SB full stalls` in parentheses).
 
 - **Too small ($\text{depth} < B$):** Full-SB stalls appear because stores stay in the SB for ~50 cycles until `write_done_i`.
 - **Right size ($\text{depth} \ge B$):** Full-SB stalls drop to 0, and further depth increases add no speedup while adding extra word comparators. Depth 8 eliminates all full-SB stalls on every sample and benchmark except the synthetic 16-store burst.
+
+## 4. Competition C benchmarks (`FETCH_LATENCY = 1`, `DATA_LATENCY = 50`, depth 8)
+
+All 10 provided C competition benchmarks pass on both builds with `0 wrong` words in memory after the drain:
+
+| Program | Insn | Cycles (No SB) | Cycles (SB) | Speedup | Forwards | Merges | Writes (No SB → SB) | Peak |
+|---|---|---|---|---|---|---|---|---|
+| `SimpleIf` | 42 | 953 | 156 | **6.11×** | 8 | 0 | 8 → 8 | 8 |
+| `SimpleAdd` | 34 | 734 | 137 | **5.36×** | 5 | 0 | 7 → 7 | 7 |
+| `SwapShift` | 67 | 1959 | 521 | **3.76×** | 13 | 0 | 16 → 16 | 8 |
+| `Fibonacci` | 3298 | 74421 | 21190 | **3.51×** | 535 | 0 | 535 → 535 | 7 |
+| `Swap` | 61 | 1745 | 505 | **3.46×** | 11 | 0 | 14 → 14 | 8 |
+| `SumArray` | 297 | 7863 | 2316 | **3.39×** | 64 | 0 | 47 → 47 | 6 |
+| `fact-short` | 728 | 20501 | 7028 | **2.92×** | 107 | 0 | 164 → 164 | 8 |
+| `gcd` | 376 | 12931 | 9381 | **1.38×** | 33 | 0 | 38 → 38 | 5 |
+| `BubbleSort` | 1371 | 37718 | 30397 | **1.24×** | 31 | 0 | 116 → 116 | 8 |
+| `CheckVowel` | 1278 | 25795 | 21653 | **1.19×** | 43 | **1** | **40 → 39** | 8 |
+
+Notably, `CheckVowel` triggers a live tag-matching merge (`SB merges = 1`), reducing total memory writes from 40 to 39.
+

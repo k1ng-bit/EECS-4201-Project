@@ -213,8 +213,69 @@ module top_tb;
       if (hut.memory1.sb.sb_merged) sb_merges++;
       if (hut.memory1.sb_send_accepted) sb_sends++;
       if (int'(hut.memory1.sb.sb_count) > sb_peak_count) sb_peak_count = int'(hut.memory1.sb.sb_count);
+`ifdef SB_TRACE
+      trace_sb_cycle();
+`endif
 `endif
    endtask
+
+`ifdef SB_TRACE
+`ifndef NO_STORE_BUFFER
+   logic sb_trace_hdr  = 0;
+   logic sb_prev_wait  = 0;
+   int   sb_wait_count = 0;
+
+   // Prints a compact cycle-by-cycle timing dump of store buffer and FENCE activity.
+   // Enable at build time with DEFINES="SB_TRACE" for live demos.
+   task automatic trace_sb_cycle();
+      logic st_alloc, st_merge, st_full, ld_fwd, ld_part, sb_send, sb_done, fence_st, draining;
+      logic active_evt, wait_only;
+      st_alloc   = hut.x_m_memwren && !hut.memory1.sb_full && !hut.memory1.sb.sb_merged;
+      st_merge   = hut.memory1.sb.sb_merged;
+      st_full    = hut.x_m_memwren && hut.memory1.sb_full;
+      ld_fwd     = hut.memory1.sb_forward;
+      ld_part    = hut.memory1.sb_partial;
+      sb_send    = hut.memory1.sb_send_accepted;
+      sb_done    = hut.memory1.dmem_wdone;
+      fence_st   = hut.c_is_fence && !hut.m_sb_empty;
+      draining   = checked && !drained;
+      active_evt = st_alloc || st_merge || ld_fwd || sb_send || sb_done;
+      wait_only  = !active_evt && (st_full || ld_part || fence_st || draining);
+
+      if (wait_only && sb_prev_wait) begin
+         sb_wait_count++;
+         return;
+      end
+      if (sb_wait_count > 0) begin
+         $display("  ... |   (%0d wait cycles omitted)", sb_wait_count);
+         sb_wait_count = 0;
+      end
+      sb_prev_wait = wait_only;
+
+      if (active_evt || wait_only) begin
+         if (!sb_trace_hdr) begin
+            sb_trace_hdr = 1;
+            $display("  cyc |    x_m_pc | cnt/inf | E F | events");
+            $display("------+-----------+---------+-----+----------------------------------------------");
+         end
+         $write("%5d | %08h  |  %2d/%2d  | %0d %0d |",
+                total_cycles, hut.x_m_pc,
+                int'(hut.memory1.sb.sb_count), int'(hut.memory1.sb.sb_inflight),
+                hut.m_sb_empty, hut.memory1.sb_full);
+         if (st_alloc) $write(" ALLOC(a=%06h,be=%b,v=%08h)", hut.memory1.mem_address[23:0], hut.memory1.store_be, hut.memory1.store_value);
+         if (st_merge) $write(" MERGE(a=%06h,be=%b,v=%08h)", hut.memory1.mem_address[23:0], hut.memory1.store_be, hut.memory1.store_value);
+         if (st_full)  $write(" FULL_STALL");
+         if (ld_fwd)   $write(" FWD(a=%06h->%08h)", hut.memory1.mem_address[23:0], hut.memory1.sb.ld_value_o);
+         if (ld_part)  $write(" PARTIAL_INTERLOCK(a=%06h)", hut.memory1.mem_address[23:0]);
+         if (sb_send)  $write(" SEND_ACC(a=%06h)", hut.memory1.sb_send_address[23:0]);
+         if (sb_done)  $write(" WRITE_DONE");
+         if (fence_st) $write(" FENCE_WAIT");
+         if (draining) $write(" DRAIN");
+         $display("");
+      end
+   endtask
+`endif
+`endif
 
    // Prints the stall-cause counters (called by print_metrics).
    task automatic print_stall_causes();
