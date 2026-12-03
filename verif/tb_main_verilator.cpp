@@ -1,7 +1,5 @@
 #include "verilated.h"
-#if VM_TRACE
 #include "verilated_vcd_c.h"
-#endif
 
 // Two-layer expansion trick to stringify the macro value, not the macro name
 #define STRINGIFY(x) #x
@@ -12,11 +10,11 @@
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
+    Verilated::traceEverOn(true);
 
     VL_TOP* tb = new VL_TOP;
-#if VM_TRACE
-    Verilated::traceEverOn(true);
     VerilatedVcdC* tfp = new VerilatedVcdC;
+
     tb->trace(tfp, 99);
 
     // Safe VCD filename handling (prevents out-of-bounds access if no CLI argument is passed)
@@ -29,20 +27,15 @@ int main(int argc, char **argv) {
     }
 
     tfp->open(vcd_filename);
-#endif
 
     while (!Verilated::gotFinish()) {
         tb->eval();
-#if VM_TRACE
         tfp->dump(Verilated::time());
-#endif
         Verilated::timeInc(1);
     }
 
-#if VM_TRACE
     tfp->close();
     delete tfp;
-#endif
     delete tb;
     return 0;
 }
