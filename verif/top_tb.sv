@@ -193,6 +193,7 @@ module top_tb;
    int sb_full_stalls    = 0; // a store waits because every SB entry is in use
    int sb_partial_stalls = 0; // a load waits on a partial match until the older store is written
    int sb_forwards       = 0; // events: a load took its value from the SB
+   int sb_merges         = 0; // events: a store merged into an unsent SB entry
    int sb_sends          = 0; // events: memory accepted a store from the SB
    int sb_peak_count     = 0; // most stores held in the SB at once
 `endif
@@ -209,6 +210,7 @@ module top_tb;
       if (hut.x_m_memwren && hut.memory1.sb_full) sb_full_stalls++;
       if (hut.memory1.sb_partial) sb_partial_stalls++;
       if (hut.memory1.sb_forward) sb_forwards++;
+      if (hut.memory1.sb.sb_merged) sb_merges++;
       if (hut.memory1.sb_send_accepted) sb_sends++;
       if (int'(hut.memory1.sb.sb_count) > sb_peak_count) sb_peak_count = int'(hut.memory1.sb.sb_count);
 `endif
@@ -226,6 +228,7 @@ module top_tb;
       $display("SB full stalls      : %0d", sb_full_stalls);
       $display("SB partial stalls   : %0d", sb_partial_stalls);
       $display("SB forwards         : %0d", sb_forwards);
+      $display("SB merges           : %0d", sb_merges);
       $display("SB stores sent      : %0d", sb_sends);
       $display("SB peak count       : %0d", sb_peak_count);
 `endif

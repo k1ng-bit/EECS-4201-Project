@@ -21,16 +21,16 @@ rm -rf "$W/verif/obj_dir"
 sed -i "s/parameter int SB_DEPTH = [0-9]*;/parameter int SB_DEPTH = $DEPTH;/" "$W/code/constants.svh"
 grep -q "parameter int SB_DEPTH = $DEPTH;" "$W/code/constants.svh" || { echo "could not set SB_DEPTH" >&2; exit 1; }
 
-FLAGS="-DNO_WAVES -DFETCH_LAT=$FLAT -DDATA_LAT=$DLAT -DTIMEOUT=20000000 -DHAS_STALL_SIGNAL -DHAS_FLUSH_SIGNAL ${EXTRA:-}"
+FLAGS="-DNO_WAVES -DFETCH_LAT=$FLAT -DDATA_LAT=$DLAT ${EXTRA:-}"
 [ "$MODE" = base ] && FLAGS="$FLAGS -DNO_STORE_BUFFER"
 
-KEYS="Total Cycles,Instructions,Final CPI,Drain cycles,Store stalls,Store-only stalls,Load stalls,Memory writes,SB full stalls,SB partial stalls,SB forwards,SB stores sent,SB peak count"
+KEYS="Total Cycles,Instructions,Final CPI,Drain cycles,Store stalls,Store-only stalls,Load stalls,Memory writes,SB full stalls,SB partial stalls,SB forwards,SB merges,SB stores sent,SB peak count"
 echo "mode,fetch,data,depth,program,result,$KEYS,memory check"
 cd "$W/verif"
 for t in "$@"; do
     rm -rf obj_dir   # each program gets a fresh build (the image path is compiled in)
     out=$(make --no-print-directory run TEST_DIR="${t%/*}" TEST="${t#*/}" QUIET_BUILD=1 \
-          EXTRA_FLAGS="$FLAGS" 2>&1 || true)
+          TIMEOUT=20000000 TRACE=0 EXTRA_FLAGS="$FLAGS" 2>&1 || true)
     grep -q "Test Passed" <<<"$out" && result=PASS || result=FAIL
     check=$(sed -n 's/.*Memory check : //p' <<<"$out" | tr ',' ';')
     awk -F' *: *' -v keys="$KEYS" -v row="$MODE,$FLAT,$DLAT,$DEPTH,${t#*/},$result" -v check="$check" \
