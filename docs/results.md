@@ -70,3 +70,33 @@ All 10 provided C competition benchmarks pass on both builds with `0 wrong` word
 
 Notably, `CheckVowel` triggers a live tag-matching merge (`SB merges = 1`), reducing total memory writes from 40 to 39.
 
+## 5. SkyWater 130nm synthesis: area, flip-flops, and timing (`synthesis/run_sb_sweep.sh`)
+
+Synthesized with Yosys (`plugin -i slang`) + ABC mapped to `synthesis/sky130nm.lib` (`sky130_fd_sc_hd`). **Zero latches inferred** across every build.
+
+### Full core (`rv_core`) vs. Stage 2 baseline
+
+| Build | Chip Area (µm²) | Flip-Flops | Δ Area vs. No SB | ABC Crit Path | Est. Fmax | Latches |
+|---|---:|---:|---:|---:|---:|---:|
+| Stage 2 baseline (`full_run.log`) | 461,007.14 | 9,742 | — | 27.93 ns *(OpenSTA)* | 35.80 MHz *(OpenSTA)* | 0 |
+| Stage 4 `NO_STORE_BUFFER` (pipelined mem) | 564,913.05 | 13,198 | 0 (baseline) | 4.13 ns | 242.18 MHz | 0 |
+| Stage 4 `SB_DEPTH = 2` | 576,671.82 | 13,340 | +11,758.78 (+2.1%) | 4.11 ns | 243.42 MHz | 0 |
+| Stage 4 `SB_DEPTH = 4` | 586,479.98 | 13,481 | +21,566.93 (+3.8%) | 4.57 ns | 218.87 MHz | 0 |
+| **Stage 4 `SB_DEPTH = 8` (default)** | **610,659.42** | **13,758** | **+45,746.37 (+8.1%)** | **5.35 ns** | **187.04 MHz** | **0** |
+| Stage 4 `SB_DEPTH = 16` | 651,288.39 | 14,307 | +86,375.34 (+15.3%) | 6.28 ns | 159.16 MHz | 0 |
+
+### Standalone `store_buffer` (isolated from the 50-stage memory pipeline)
+
+| Module | Chip Area (µm²) | Flip-Flops | ABC Crit Path | Latches |
+|---|---:|---:|---:|---:|
+| `store_buffer` (`DEPTH = 2`) | 11,674.95 | 143 | 2.30 ns | 0 |
+| `store_buffer` (`DEPTH = 4`) | 23,781.56 | 284 | 3.00 ns | 0 |
+| **`store_buffer` (`DEPTH = 8`)** | **51,837.22** | **561** | **3.89 ns** | **0** |
+| `store_buffer` (`DEPTH = 16`) | 97,509.77 | 1,110 | 5.19 ns | 0 |
+
+**Takeaways for area & clock:**
+- **Pipelined memory vs. SB:** Moving from Stage 2 to the 50-stage pipelined memory (`NO_STORE_BUFFER`) adds **+3,456 FFs** (+103,906 µm²). Isolating the SB shows that `SB_DEPTH = 8` itself adds only **561 FFs** and **51,837 µm²** (+8.1% of core area).
+- **Scaling with depth:** SB area scales linearly (~70 FFs and ~6,100 µm² per entry for address, data, byte enables, comparator, and mux). Critical path grows with depth (`2.30 → 3.00 → 3.89 → 5.19 ns` standalone; `4.11 → 4.57 → 5.35 → 6.28 ns` in `rv_core`) due to the associative load-search comparators, youngest-match priority encoder, and forwarding mux.
+- **Why `SB_DEPTH = 8` is the sweet spot:** It eliminates all full-SB stalls on every sample and benchmark (except synthetic 16-store bursts) at +8.1% area, whereas `DEPTH = 16` nearly doubles SB area (+97.5k µm²) and adds +0.93 ns to the critical path.
+
+
