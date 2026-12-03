@@ -1,115 +1,91 @@
 /*
- * Module: memory controller
+ * Module: memory_controller
  *
- * Description: Byte-addressable memory controller. Masks data
-                to/from pipeline and data  to/from memory.
+ * Description: Byte-addressable memory controller between the MEM stage and
+ *              data memory.
+ *   - Address: subtracts the base address and clears the byte offset, giving
+ *     the word-aligned, base-relative address that memory and the SB use.
+ *   - Stores: places the store data on its byte lanes (sb, sh, sw) and sets the
+ *     matching byte enables.
+ *   - Loads: shifts the word down by the byte offset and sign- or zero-extends
+ *     a byte or halfword (lb, lbu, lh, lhu, lw).
+ *   Accesses are expected to be naturally aligned (an open question for the
+ *   final meeting covers misaligned and out-of-range accesses).
  *
  * Inputs:
- * 1) Reset signal rst
- * 2) AWIDTH raw address for data memory read/write addr_i
- * 3) DWIDTH data to write data_i
- * 4) DWIDTH data to mask mem_data_i
- * 5) byte mask for w, hw, b, funct3_i
- * 6) read enable signal memren_i
- * 7) write enable signal memwren_i
- * 8) AWIDTH address word algined for data memory write waddr_o
- * 9) DWIDTH data write to memory, byte spliced and extended wdata_o
- *10) DWIDTH data read from memory, spliced and extended rdata_o
- *11) DWIDTH/8 signal to select byte lane byteen_o
+ *   1) rst         - Reset: load data reads as zero
+ *   2) addr_i      - Byte address of the load or store
+ *   3) data_i      - Store data, from rs2
+ *   4) mem_data_i  - Word read from memory or forwarded by the SB
+ *   5) funct3_i    - Access size and sign
+ *   6) memren_i    - The instruction in MEM is a load
+ *   7) memwren_i   - The instruction in MEM is a store
  *
  * Outputs:
- * 1) AWIDTH address output waddr_o
- * 2) DWIDTH data output data_o
+ *   1) waddr_o     - Word-aligned, base-relative byte address
+ *   2) wdata_o     - Store data on its byte lanes (zero when not a store)
+ *   3) rdata_o     - Loaded data, shifted and extended (zero when not a load)
+ *   4) byteen_o    - Byte enables of the store (zero when not a store)
  */
 
 `include "constants.svh"
 
 module memory_controller #(
-    // parameters
-    parameter int AWIDTH = 32,
-    parameter int DWIDTH = 32,
-    parameter int OWIDTH = 2,
-    parameter logic [AWIDTH-1:0] BASE_ADDR = 32'h0100_0000
- ) (
-    input  logic rst,
-    // raw address for memory reads and writes
-    input  logic [AWIDTH-1:0] addr_i,
-    // raw data to write to memory
-    input  logic [DWIDTH-1:0] data_i,
-    // raw data read from memory
-    input  logic [DWIDTH-1:0] mem_data_i,
-    // for determining size of memory reads/writes
-    input  logic [2:0] funct3_i,
-    // memory read enable signal
-    input  logic memren_i,
-    // memory write enable signal
-    input  logic memwren_i,
-    // data address
-    output logic [AWIDTH-1:0] waddr_o,
-    // spliced data to write to memory
-    output logic [DWIDTH-1:0] wdata_o,
-    // masked data
-    output logic [DWIDTH-1:0] rdata_o,
-    // byte enabled signal for choosing the correct byte lane in ram
-    output logic [(DWIDTH/8)-1:0] byteen_o
+    parameter int AWIDTH = 32,                               // address width
+    parameter int DWIDTH = 32,                               // data width
+    parameter int OWIDTH = 2,                                // width of the byte offset in a word
+    parameter logic [AWIDTH-1:0] BASE_ADDR = MEM_BASE_ADDR   // address of the first byte of memory
+) (
+    input  logic                  rst,          // reset: load data reads as zero
+    input  logic [AWIDTH-1:0]     addr_i,       // byte address of the access
+    input  logic [DWIDTH-1:0]     data_i,       // store data
+    input  logic [DWIDTH-1:0]     mem_data_i,   // word from memory or from the SB
+    input  logic [2:0]            funct3_i,     // access size and sign
+    input  logic                  memren_i,     // the access is a load
+    input  logic                  memwren_i,    // the access is a store
+    output logic [AWIDTH-1:0]     waddr_o,      // word-aligned, base-relative address
+    output logic [DWIDTH-1:0]     wdata_o,      // store data on its byte lanes
+    output logic [DWIDTH-1:0]     rdata_o,      // loaded data, shifted and extended
+    output logic [(DWIDTH/8)-1:0] byteen_o      // byte enables of the store
+);
 
- );
+    localparam int BYTES = DWIDTH / 8;   // bytes per word
 
-    //---------- Word algined address ----------//
-    logic [AWIDTH-1:0] address;
-    assign address = (addr_i - BASE_ADDR);
-    assign waddr_o = {address[AWIDTH-1:OWIDTH], {OWIDTH{1'b0}}};
+    logic [AWIDTH-1:0] address;          // base-relative byte address
+    logic [OWIDTH-1:0] byte_offset;      // byte within the word
+    logic [DWIDTH-1:0] shifted_data;     // loaded word shifted down to byte 0 (zero when not a load)
+    logic [DWIDTH-1:0] store_data;       // store data repeated across the lanes of its size
+    logic [BYTES-1:0]  store_size_be;    // byte enables of the store size, before the offset
 
-
-    //---------- Byte offset for data input/output ----------//
-    logic [OWIDTH-1:0] byte_offset;
+    //---------- Address ----------//
+    assign address     = addr_i - BASE_ADDR;
+    assign waddr_o     = {address[AWIDTH-1:OWIDTH], {OWIDTH{1'b0}}};
     assign byte_offset = address[OWIDTH-1:0];
 
-    //---------- Data Read ----------//
-    logic [DWIDTH-1:0] shifted_data;
-    always_comb begin
-        shifted_data = '0;
-        rdata_o = '0;
-        if (rst) begin
-            rdata_o = '0;
-        end
-        else if (memren_i) begin
-            shifted_data = (mem_data_i >> (byte_offset * 8));
-            case (funct3_i)
-                `F3_LB  : rdata_o =
-                          {{(DWIDTH-8){shifted_data[7]}}, shifted_data[7:0]};
-                `F3_LBU : rdata_o = {{(DWIDTH-8){1'b0}}, shifted_data[7:0]};
-                `F3_LH  : rdata_o =
-                          {{(DWIDTH-16){shifted_data[15]}}, shifted_data[15:0]};
-                `F3_LHU : rdata_o = {{(DWIDTH-16){1'b0}}, shifted_data[15:0]};
-                default : rdata_o = shifted_data;
-            endcase
-        end
+    //---------- Loads: shift, then sign- or zero-extend ----------//
+    assign shifted_data = (memren_i && !rst) ? (mem_data_i >> (byte_offset * 8)) : '0;
+
+    always_comb begin : load_format
+        case (funct3_i)
+            `F3_LB  : rdata_o = {{(DWIDTH-8){shifted_data[7]}},   shifted_data[7:0]};
+            `F3_LBU : rdata_o = {{(DWIDTH-8){1'b0}},              shifted_data[7:0]};
+            `F3_LH  : rdata_o = {{(DWIDTH-16){shifted_data[15]}}, shifted_data[15:0]};
+            `F3_LHU : rdata_o = {{(DWIDTH-16){1'b0}},             shifted_data[15:0]};
+            default : rdata_o = shifted_data;
+        endcase
     end
 
-    //---------- Data Write ----------//
-    always_comb begin
-        byteen_o = '0;
-        wdata_o = '0;
-        if (memwren_i) begin
-            case (funct3_i)
-                // Store byte.
-                `F3_SB : begin
-                    wdata_o = {(DWIDTH/8){data_i[7:0]}};
-                    byteen_o = {{(DWIDTH/8-1){1'b0}}, 1'b1} << byte_offset;
-                end
-                // Store halfword.
-                `F3_SH : begin
-                    wdata_o = {(DWIDTH/16){data_i[15:0]}};
-                    byteen_o = {{(DWIDTH/8-2){1'b0}}, 2'b11} << byte_offset;
-                end
-                // Store word.
-                `F3_SW : begin
-                    wdata_o = {(DWIDTH/32){data_i[31:0]}};
-                    byteen_o = {{(DWIDTH/8-4){1'b0}}, 4'b1111} << byte_offset;
-                end
-                default : ;
-            endcase
-        end
+    //---------- Stores: place the data on its byte lanes ----------//
+    always_comb begin : store_lanes
+        case (funct3_i)
+            `F3_SB  : begin store_data = {(DWIDTH/8){data_i[7:0]}};   store_size_be = BYTES'(1); end
+            `F3_SH  : begin store_data = {(DWIDTH/16){data_i[15:0]}}; store_size_be = BYTES'(3); end
+            `F3_SW  : begin store_data = data_i;                      store_size_be = '1;        end
+            default : begin store_data = '0;                          store_size_be = '0;        end
+        endcase
     end
+
+    assign wdata_o  = memwren_i ? store_data : '0;
+    assign byteen_o = memwren_i ? (store_size_be << byte_offset) : '0;
+
 endmodule : memory_controller

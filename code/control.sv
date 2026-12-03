@@ -1,213 +1,189 @@
+
 /*
  * Module: control
  *
- * Description: This module sets the control bits (control path) based on the decoded
- * instruction. Note that this is part of the decode stage but housed in a separate
- * module for better readability, debug and design purposes.
+ * Description:
+ * Decodes RV32I instructions and generates Lecture-6 control signals:
+ * PCSel (pcsel_o), ImmSel (immsel_o), RegWEn (regwren_o), ASel/BSel
+ * source enables (rs1sel_o, rs2sel_o), MemRW (memren_o, memwren_o),
+ * WBSel (wbsel_o), and ALUSel (alusel_o). FENCE is identified separately
+ * via is_fence_o for the hazard unit.
  *
- * Inputs:
- * 1) DWIDTH instruction ins_i
- * 2) 7-bit opcode opcode_i
- * 3) 7-bit funct7 funct7_i
- * 4) 3-bit funct3 funct3_i
- *
- * Outputs:
- * 1) 1-bit PC select pcsel_o
- * 2) 1-bit Immediate select immsel_o
- * 3) 1-bit register write en regwren_o
- * 4) 1-bit rs1 select rs1sel_o
- * 5) 1-bit rs2 select rs2sel_o
- * 6) k-bit ALU select alusel_o
- * 7) 1-bit memory read en memren_o
- * 8) 1-bit memory write en memwren_o
- * 9) 2-bit writeback sel wbsel_o
- * 10) 1-bit FENCE flag is_fence_o (a FENCE decodes as a no-op; the hazard unit
- *     will use this flag to wait for older stores to reach memory)
- *
- * TODO: raise is_fence_o only for FENCE with funct3 = 0 and treat FENCE.I
- *       (funct3 = 1) as an illegal instruction once the professor answers.
+ * TODO: Decode FENCE.I and CSR/system instructions if privileged ISA is added.
+ * TODO: Flag illegal opcodes as traps once exception handling is implemented.
  */
 
 `include "constants.svh"
 
 module control #(
-	parameter int DWIDTH=32
+    parameter int DWIDTH = 32   // instruction width in bits
 )(
-	// inputs
-    input logic [DWIDTH-1:0] insn_i,
-    input logic [6:0] opcode_i,
-    input logic [6:0] funct7_i,
-    input logic [2:0] funct3_i,
+    input  logic [DWIDTH-1:0] insn_i,      // full 32-bit instruction word
+    input  logic [6:0]        opcode_i,    // opcode field insn[6:0]
+    input  logic [6:0]        funct7_i,    // funct7 field insn[31:25]
+    input  logic [2:0]        funct3_i,    // funct3 field insn[14:12]
 
-    // outputs
-    output logic pcsel_o,
-    output logic immsel_o,
-    output logic regwren_o,
-    output logic rs1sel_o,
-    output logic rs2sel_o,
-    output logic memren_o,
-    output logic memwren_o,
-    output logic [1:0] wbsel_o,
-    output logic [3:0] alusel_o,
-    output logic is_fence_o
+    output logic              pcsel_o,     // Lecture-6 PCSel: 1 for JAL/JALR redirect
+    output logic              immsel_o,    // Lecture-6 ImmSel: 1 when ALU uses immediate
+    output logic              regwren_o,   // Lecture-6 RegWEn: 1 to write rd
+    output logic              rs1sel_o,    // 1 when instruction reads rs1 (for hazard check)
+    output logic              rs2sel_o,    // 1 when instruction reads rs2 (for hazard check)
+    output logic              memren_o,    // Lecture-6 MemRW (read): 1 for loads
+    output logic              memwren_o,   // Lecture-6 MemRW (write): 1 for stores
+    output logic [1:0]        wbsel_o,     // Lecture-6 WBSel: 00=ALU, 01=MEM, 10=PC+4, 11=IMM
+    output logic [3:0]        alusel_o,    // Lecture-6 ALUSel operation code
+    output logic              is_fence_o   // 1 for RV32I FENCE (triggers SB drain stall)
 );
 
-// FENCE: no register write, no memory access, no jump. The default arm of the case
-// below already gives it ALU_NOP, so this flag is the only new decode output.
-assign is_fence_o = (opcode_i == `MISC_MEM) && (funct3_i == `F3_FENCE);
+    // Decode R-type register-register ALU instructions.
+    function automatic logic [3:0] decode_r_alu(
+        input logic [2:0] funct3,
+        input logic [6:0] funct7
+    );
+        begin
+            case (funct3)
+                `F3_ADD:
+                    decode_r_alu = (funct7 == `F7_SUB) ?
+                                   `ALU_SUB :
+                                   ((funct7 == `F7_ADD) ?
+                                   `ALU_ADD : `ALU_NOP);
 
-assign memren_o = (opcode_i == `I_TYPE_L);
-assign memwren_o = (opcode_i == `S_TYPE);
-assign immsel_o = !(opcode_i == `R_TYPE);
+                `F3_XOR:
+                    decode_r_alu = (funct7 == `F7_ADD) ?
+                                   `ALU_XOR : `ALU_NOP;
 
-/* Logic hole 4 (LH4): Complete the control path. This is a key logic module
-                       that is crucial for correctness. Pay close attention to
-                       this logic.
-*/
+                `F3_OR:
+                    decode_r_alu = (funct7 == `F7_ADD) ?
+                                   `ALU_OR : `ALU_NOP;
 
-logic is_jump;
-assign is_jump = (opcode_i == `J_TYPE) || (opcode_i == `I_TYPE_JALR);
-assign pcsel_o = is_jump;
-	assign regwren_o = (opcode_i == `R_TYPE)      ||
-                   (opcode_i == `I_TYPE)      ||
-                   (opcode_i == `I_TYPE_L)    ||
-                   (opcode_i == `I_TYPE_JALR) ||
-                   (opcode_i == `J_TYPE)      ||
-                   (opcode_i == `U_TYPE_LUI)  ||
-                   (opcode_i == `U_TYPE_AUIPC);
+                `F3_AND:
+                    decode_r_alu = (funct7 == `F7_ADD) ?
+                                   `ALU_AND : `ALU_NOP;
 
-assign rs1sel_o = (opcode_i == `R_TYPE)      ||
-                  (opcode_i == `I_TYPE)      ||
-                  (opcode_i == `I_TYPE_L)    ||
-                  (opcode_i == `I_TYPE_JALR) ||
-                  (opcode_i == `S_TYPE)      ||
-                  (opcode_i == `B_TYPE);
+                `F3_SLEFT:
+                    decode_r_alu = (funct7 == `F7_SLL) ?
+                                   `ALU_SLL : `ALU_NOP;
 
-assign rs2sel_o = (opcode_i == `R_TYPE) ||
-                  (opcode_i == `S_TYPE) ||
-                  (opcode_i == `B_TYPE);
+                `F3_SRIGHT:
+                    decode_r_alu = (funct7 == `F7_SRA) ?
+                                   `ALU_SRA :
+                                   ((funct7 == `F7_SRL) ?
+                                   `ALU_SRL : `ALU_NOP);
 
-  always_comb begin
-    case (opcode_i)
-     `R_TYPE: begin
-    wbsel_o = `WB_ALU;
+                `F3_SLT:
+                    decode_r_alu = (funct7 == `F7_ADD) ?
+                                   `ALU_SLT : `ALU_NOP;
 
-    case (funct3_i)
-        `F3_ADD: begin
-            if (funct7_i == `F7_SUB)
-                alusel_o = `ALU_SUB;
-            else
-                alusel_o = `ALU_ADD;
+                `F3_SLTU:
+                    decode_r_alu = (funct7 == `F7_ADD) ?
+                                   `ALU_SLTU : `ALU_NOP;
+
+                default:
+                    decode_r_alu = `ALU_NOP;
+            endcase
         end
+    endfunction
 
-        `F3_XOR:
-            alusel_o = `ALU_XOR;
+    // Decode I-type immediate ALU instructions.
+    function automatic logic [3:0] decode_i_alu(
+        input logic [2:0] funct3,
+        input logic [6:0] funct7
+    );
+        begin
+            case (funct3)
+                `F3_ADD:   decode_i_alu = `ALU_ADD;
+                `F3_XOR:   decode_i_alu = `ALU_XOR;
+                `F3_OR:    decode_i_alu = `ALU_OR;
+                `F3_AND:   decode_i_alu = `ALU_AND;
+                `F3_SLT:   decode_i_alu = `ALU_SLT;
+                `F3_SLTU:  decode_i_alu = `ALU_SLTU;
 
-        `F3_OR:
-            alusel_o = `ALU_OR;
+                `F3_SLEFT:
+                    decode_i_alu = (funct7 == `F7_SLL) ?
+                                   `ALU_SLL : `ALU_NOP;
 
-        `F3_AND:
-            alusel_o = `ALU_AND;
+                `F3_SRIGHT:
+                    decode_i_alu = (funct7 == `F7_SRA) ?
+                                   `ALU_SRA :
+                                   ((funct7 == `F7_SRL) ?
+                                   `ALU_SRL : `ALU_NOP);
 
-        `F3_SLEFT:
-            alusel_o = `ALU_SLL;
-
-        `F3_SRIGHT: begin
-            if (funct7_i == `F7_SRA)
-                alusel_o = `ALU_SRA;
-            else
-                alusel_o = `ALU_SRL;
+                default:
+                    decode_i_alu = `ALU_NOP;
+            endcase
         end
+    endfunction
 
-        `F3_SLT:
-            alusel_o = `ALU_SLT;
+    // Select the ALU operation for each instruction class.
+    function automatic logic [3:0] decode_alu(
+        input logic [6:0] opcode,
+        input logic [2:0] funct3,
+        input logic [6:0] funct7
+    );
+        begin
+            case (opcode)
+                `R_TYPE: decode_alu = decode_r_alu(funct3, funct7);
+                `I_TYPE: decode_alu = decode_i_alu(funct3, funct7);
 
-        `F3_SLTU:
-            alusel_o = `ALU_SLTU;
+                `I_TYPE_L,
+                `I_TYPE_JALR,
+                `S_TYPE,
+                `B_TYPE,
+                `J_TYPE,
+                `U_TYPE_AUIPC,
+                `U_TYPE_LUI: decode_alu = `ALU_ADD;
 
-        default:
-            alusel_o = `ALU_NOP;
-    endcase
-end
-
-`I_TYPE: begin
-    wbsel_o = `WB_ALU;
-
-    case (funct3_i)
-        `F3_ADD:
-            alusel_o = `ALU_ADD;
-
-        `F3_XOR:
-            alusel_o = `ALU_XOR;
-
-        `F3_OR:
-            alusel_o = `ALU_OR;
-
-        `F3_AND:
-            alusel_o = `ALU_AND;
-
-        `F3_SLEFT:
-            alusel_o = `ALU_SLL;
-
-        `F3_SRIGHT: begin
-            if (funct7_i == `F7_SRA)
-                alusel_o = `ALU_SRA;
-            else
-                alusel_o = `ALU_SRL;
+                default: decode_alu = `ALU_NOP;
+            endcase
         end
+    endfunction
 
-        `F3_SLT:
-            alusel_o = `ALU_SLT;
+    // Select the ALU operation.
+    assign alusel_o = decode_alu(opcode_i, funct3_i, funct7_i);
 
-        `F3_SLTU:
-            alusel_o = `ALU_SLTU;
+    // Register write enable.
+    assign regwren_o =
+        (opcode_i == `R_TYPE)      ||
+        (opcode_i == `I_TYPE)      ||
+        (opcode_i == `I_TYPE_L)    ||
+        (opcode_i == `I_TYPE_JALR) ||
+        (opcode_i == `J_TYPE)      ||
+        (opcode_i == `U_TYPE_LUI)  ||
+        (opcode_i == `U_TYPE_AUIPC);
 
-        default:
-            alusel_o = `ALU_NOP;
-    endcase
-end
+    // Register source select signals.
+    assign rs1sel_o =
+        (opcode_i == `R_TYPE)      ||
+        (opcode_i == `I_TYPE)      ||
+        (opcode_i == `I_TYPE_L)    ||
+        (opcode_i == `I_TYPE_JALR) ||
+        (opcode_i == `S_TYPE)      ||
+        (opcode_i == `B_TYPE);
 
-`I_TYPE_L: begin
-    wbsel_o = `WB_MEM;
-    alusel_o = `ALU_ADD;
-end
+    assign rs2sel_o =
+        (opcode_i == `R_TYPE) ||
+        (opcode_i == `S_TYPE) ||
+        (opcode_i == `B_TYPE);
 
-`I_TYPE_JALR: begin
-    wbsel_o = `WB_PC4;
-    alusel_o = `ALU_ADD;
-end
+    // Memory and immediate controls.
+    assign memren_o  = (opcode_i == `I_TYPE_L);
+    assign memwren_o = (opcode_i == `S_TYPE);
+    assign immsel_o  = (opcode_i != `R_TYPE);
 
-`S_TYPE: begin
-    wbsel_o = `WB_ALU;
-    alusel_o = `ALU_ADD;
-end
+    // PC selection: jumps redirect the PC.
+    assign pcsel_o =
+        (opcode_i == `J_TYPE) ||
+        (opcode_i == `I_TYPE_JALR);
 
-`B_TYPE: begin
-    wbsel_o = `WB_ALU;
-    alusel_o = `ALU_ADD;
-end
+    // FENCE is handled by the hazard unit.
+    assign is_fence_o =
+        (opcode_i == `MISC_MEM) &&
+        (funct3_i == `F3_FENCE);
 
-`J_TYPE: begin
-    wbsel_o = `WB_PC4;
-    alusel_o = `ALU_ADD;
-end
-
-`U_TYPE_LUI: begin
-    wbsel_o = `WB_IMM;
-    alusel_o = `ALU_NOP;
-end
-
-`U_TYPE_AUIPC: begin
-    wbsel_o = `WB_ALU;
-    alusel_o = `ALU_ADD;
-end
-      default: begin
-        wbsel_o = `WB_ALU;
-        alusel_o = `ALU_NOP;
-      end
-    endcase
-  end
+    // Writeback source selection.
+    assign wbsel_o =
+        (opcode_i == `I_TYPE_L) ? `WB_MEM :
+        ((opcode_i == `J_TYPE || opcode_i == `I_TYPE_JALR) ? `WB_PC4 :
+        (opcode_i == `U_TYPE_LUI) ? `WB_IMM : `WB_ALU);
 
 endmodule : control
-
-
