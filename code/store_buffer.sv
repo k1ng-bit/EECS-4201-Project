@@ -50,11 +50,9 @@
  *   7) send_be_o         - Byte enables of that store
  *   8) full_o, empty_o   - Occupancy flags (full stalls a store, empty releases FENCE)
  *
- * TODO: keep a sent store until write_done_i (a send pointer between head and
- *       tail), so loads can still forward from writes the pipelined memory
- *       has not finished.
- * TODO: merge a new store into an entry for the same word (store coalescing)
- *       to save entries and memory writes.
+ * A store to a word whose yougest entry is still unsent merges into it instead of taking a new entry. 
+ * A sent entry is never changed because memory already has its value
+ *
  * TODO: forward by merging bytes from several entries instead of
  *       interlocking on a partial match.
  * TODO: start the memory read in parallel with the search, as the lecture
@@ -66,7 +64,8 @@
 module store_buffer #(
     parameter int AWIDTH = 32,        // address width
     parameter int DWIDTH = 32,        // data width
-    parameter int DEPTH  = SB_DEPTH   // number of entries, a power of two >= 2
+    parameter int DEPTH  = SB_DEPTH,   // number of entries, a power of two >= 2
+    parameter bit MERGE  = SB_MERGE    // 1 = merge stores to the same word
 )(
     input  logic                    clk,             // clock
     input  logic                    rst,             // asynchronous active-high reset
@@ -107,10 +106,19 @@ module store_buffer #(
 
     sb_entry_t        sb_entries [DEPTH];   // entry storage
     logic [PTR_W-1:0] sb_head;              // oldest store: the next one written to memory
+    logic [PTR_W-1:0] sb_send;              // oldest store not yet sent : shown on send_* 
     logic [PTR_W-1:0] sb_tail;              // next free entry: where the next store goes
     logic [CNT_W-1:0] sb_count;             // number of stores waiting
+    logic [CNT_W-1:0] sb_inflight;          // stores sent but not done
     logic             sb_allocate;          // a store takes the tail entry this cycle
-    logic             sb_free;              // the head entry is freed this cycle
+    logic             sb_accept;            // memory tajes the store at sb_send this cycle
+    logic             sb_free;              // the head store is done and entry is freed this cycle
+    logic             sb_no_free_entry;     // every entry holds a store
+    logic [DEPTH-1:0] sb_same_word;         // entry holds a store to the same word as the store in MEM
+    logic [DEPTH-1:0] sb_same_word_by_age;  // sb_same_word reordered so bit k is the entry of age k
+    logic [PTR_W-1:0] sb_merge_age;         // age of the youngest same-word entry
+    logic [PTR_W-1:0] sb_merge_index;       // index of that entry
+    logic             sb_merged;            // the store in MEM merges into that entry this cycle
 
     logic [PTR_W-1:0] sb_age [DEPTH];       // age of each entry: 0 = head (oldest)
     logic [DEPTH-1:0] sb_valid;             // entry holds a store
@@ -132,11 +140,26 @@ module store_buffer #(
         return (store_be & load_be) == load_be;
     endfunction
 
+        // Merges a store into an entry: its byte lanes replace the entry's, and the byte enables combine.
+    function automatic sb_entry_t merge_store(input sb_entry_t old_entry,
+                                              input logic [DWIDTH-1:0] value, input logic [BYTES-1:0] be);
+        sb_entry_t merged;
+        merged = old_entry;
+        for (int b = 0; b < BYTES; b++)
+            if (be[b]) merged.value[b*8 +: 8] = value[b*8 +: 8];
+        merged.be = old_entry.be | be;
+        return merged;
+    endfunction
+
     //---------- Occupancy ----------//
-    assign full_o      = (sb_count == CNT_W'(DEPTH));
-    assign empty_o     = (sb_count == '0);
-    assign sb_allocate = st_valid_i && !full_o;       // a full SB makes the store wait
-    assign sb_free     = send_accepted_i && !empty_o; // only a real head entry can be freed
+    assign sb_no_free_entry = (sb_count == CNT_W'(DEPTH));
+    assign full_o      = sb_no_free_entry && !sb_merged;    // the store in MEM has nowhere to go
+    assign empty_o     = (sb_count == '0);                  // all stores written : drained
+    assign sb_allocate = st_valid_i && !sb_no_free_entry 
+                                && !sb_merged;              // a full SB makes the store wait
+    
+    assign sb_accept   = send_accepted_i && send_valid_o;   // only an offered store can be taken
+    assign sb_free     = write_done_i && ((sb_inflight != '0) || sb_accept);
 
     //---------- Store allocate (lecture "Store Execute") ----------//
     // Writes the store into the tail entry. Reset clears every entry.
@@ -145,6 +168,8 @@ module store_buffer #(
             for (int i = 0; i < DEPTH; i++) sb_entries[i] <= '0;
         end else if (sb_allocate) begin
             sb_entries[sb_tail] <= '{address: st_address_i, be: st_be_i, value: st_value_i};
+        end else if (sb_merged) begin
+            sb_entries[sb_merge_index] <= merge_store(sb_entries[sb_merge_index], st_value_i, st_be_i);
         end
     end
 
@@ -160,6 +185,16 @@ module store_buffer #(
         else if (sb_free) sb_head <= sb_head + PTR_W'(1);
     end
 
+    always_ff @(posedge clk or posedge rst) begin : sb_send_update
+        if (rst)          sb_send <= '0;
+        else if (sb_accept) sb_send <= sb_send + PTR_W'(1);
+    end
+
+    always_ff @(posedge clk or posedge rst) begin : sb_inflight_update
+        if (rst)          sb_inflight <= '0; 
+        else              sb_inflight <= sb_inflight + CNT_W'(sb_accept) - CNT_W'(sb_free); 
+    end
+
     // Count: one more per store allocate, one fewer per head write.
     always_ff @(posedge clk or posedge rst) begin : sb_count_update
         if (rst) sb_count <= '0;
@@ -167,10 +202,10 @@ module store_buffer #(
     end
 
     //---------- Send to memory (lecture "Store Retire") ----------//
-    assign send_valid_o   = !empty_o;
-    assign send_address_o = sb_entries[sb_head].address;
-    assign send_value_o   = sb_entries[sb_head].value;
-    assign send_be_o      = sb_entries[sb_head].be;
+    assign send_valid_o   = (sb_count != sb_inflight) && !(sb_merged && (sb_merge_index == sb_send));      // an unsent store still exists
+    assign send_address_o = sb_entries[sb_send].address;    
+    assign send_value_o   = sb_entries[sb_send].value;
+    assign send_be_o      = sb_entries[sb_send].be;
 
     //---------- Load search (lecture "Load Execute") ----------//
     // Per entry: its age, whether it holds a store, and whether it overlaps the load.
@@ -179,11 +214,19 @@ module store_buffer #(
         assign sb_valid[i] = (CNT_W'(sb_age[i]) < sb_count);
         assign sb_match[i] = sb_valid[i] && (sb_entries[i].address == ld_address_i)
                              && ((sb_entries[i].be & ld_be_i) != '0);
+        assign sb_same_word[i] = sb_valid[i] && (sb_entries[i].address == st_address_i);
     end
 
     // Rotate so that bit k is the entry of age k, then pick the youngest match
     // (lecture: "multiple matches? youngest matching store older than load").
     assign sb_match_by_age = DEPTH'({sb_match, sb_match} >> sb_head);
+    
+    // Merge search : the youngest entry for the same word , merged only if it is not yet sent
+    assign sb_same_word_by_age = DEPTH' ({sb_same_word, sb_same_word} >> sb_head);
+    assign sb_merge_age = youngest_age(sb_same_word_by_age);
+    assign sb_merge_index = sb_head + sb_merge_age;
+    assign sb_merged = MERGE && st_valid_i && (st_be_i != '0) && (|sb_same_word) && (CNT_W'(sb_merge_age) >= sb_inflight); 
+
     assign sb_youngest     = sb_head + youngest_age(sb_match_by_age);
     assign sb_any_match    = |sb_match;
     assign sb_covered      = covers(sb_entries[sb_youngest].be, ld_be_i);
@@ -201,7 +244,12 @@ module store_buffer #(
     // The SB never holds more stores than it has entries.
     a_count_in_range: assert property (@(posedge clk) sb_count <= CNT_W'(DEPTH));
     // Memory may take a store only while the SB offers one.
-    a_accepted_needs_store: assert property (@(posedge clk) send_accepted_i |-> !empty_o);
+    a_accepted_needs_offer: assert property (@(posedge clk) send_accepted_i |-> send_valid_o);
+    // A done needs a store in flight (or one accepted on the same edge).
+    a_done_needs_inflight: assert property (@(posedge clk)
+        write_done_i |-> ((sb_inflight != '0) || sb_accept));
+    // Pointers never pass: head <= send <= tail.
+    a_inflight_in_range: assert property (@(posedge clk) sb_inflight <= sb_count);
     // MEM holds one instruction, so a load search and a store allocate never happen together.
     a_one_access: assert property (@(posedge clk) !(ld_valid_i && st_valid_i));
     // A store or load always touches at least one byte.
@@ -209,6 +257,9 @@ module store_buffer #(
     a_load_be:  assert property (@(posedge clk) ld_valid_i |-> (ld_be_i != '0));
     // A search ends in a forward or a partial match, never both.
     a_one_result: assert property (@(posedge clk) !(ld_forward_o && ld_partial_o));
+
+    // A store either merges or takes a new entry , but never both
+    a_merge_or_allocate: assert property (@(posedge clk) !(sb_merged && sb_allocate));
 `endif
 
 endmodule : store_buffer

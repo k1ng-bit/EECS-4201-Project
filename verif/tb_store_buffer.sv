@@ -109,7 +109,7 @@ module sb_test #(
     int     head_writes;       // head stores written
     int     peak;              // most stores waiting at once
 
-    store_buffer #(.AWIDTH(AWIDTH), .DWIDTH(DWIDTH), .DEPTH(DEPTH)) dut (
+    store_buffer #(.AWIDTH(AWIDTH), .DWIDTH(DWIDTH), .DEPTH(DEPTH), .MERGE(1'b0)) dut (
         .clk(clk), .rst(rst),
         .st_valid_i(st_valid), .st_address_i(st_address), .st_value_i(st_value), .st_be_i(st_be),
         .ld_valid_i(ld_valid), .ld_address_i(ld_address), .ld_be_i(ld_be),

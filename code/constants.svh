@@ -52,6 +52,7 @@ parameter int SB_DEPTH = 8;
 //---------- Memory (owner: Zain) ----------//
 
 //---------- Store buffer (owner: Daksh) ----------//
+parameter bit SB_MERGE = 1'b1;
 
 //---------- Control path (owner: Prabhpreet) ----------//
 
