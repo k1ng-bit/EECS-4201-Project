@@ -396,38 +396,48 @@ module rv_core #(
         .writeback_data_o(wb_data)
     );
 
+   
     //---------- Hazard control: stall and flush logic ----------//
     stall_flush_logic stall_flush (
         // IF: instruction ready
         .insn_ready_i(f_insn_ready),
-        // ID: source registers
+
+        // F/D: source registers and decoded FENCE
         .id_rs1_i(d_rs1),
         .id_rs2_i(d_rs2),
         .id_rs1_valid_i(c_rs1sel),
         .id_rs2_valid_i(c_rs2sel),
-        // EX: destination and control
-        .ex_rd_i(d_x_rd),
-        .ex_regwren_i(d_x_regwren),
-        .ex_memren_i(d_x_memren),
-        .ex_brtaken_i(e_brtaken),
-        .ex_is_jump_i(d_x_pcsel),
-        // MEM: destination, control and completion
-        .mem_rd_i(x_m_rd),
-        .mem_regwren_i(x_m_regwren),
-        .mem_memren_i(x_m_memren),
-        .mem_memwren_i(x_m_memwren),
-        .mem_ready_i(m_data_ready),
+        .c_is_fence_i(c_is_fence),
+
+        // D/X: destination, store and redirect control
+        .d_x_rd_i(d_x_rd),
+        .d_x_regwren_i(d_x_regwren),
+        .d_x_memwren_i(d_x_memwren),
+        .d_x_brtaken_i(e_brtaken),
+        .d_x_is_jump_i(d_x_pcsel),
+
+        // X/M: destination, memory operation and completion
+        .x_m_rd_i(x_m_rd),
+        .x_m_regwren_i(x_m_regwren),
+        .x_m_memren_i(x_m_memren),
+        .x_m_memwren_i(x_m_memwren),
+        .m_data_ready_i(m_data_ready),
+
+        // Store buffer status
+        .m_sb_empty_i(m_sb_empty),
+
         // Pipeline controls
         .pc_en_o(pc_en),
-        .if_id_stall_o(f_d_stall),
-        .if_id_flush_o(f_d_flush),
-        .if_id_bubble_o(f_d_bubble),
-        .id_ex_stall_o(d_x_stall),
-        .id_ex_flush_o(d_x_flush),
-        .ex_mem_stall_o(x_m_stall),
-        .ex_mem_flush_o(x_m_flush),
-        .mem_wb_flush_o(m_w_flush)
+        .f_d_stall_o(f_d_stall),
+        .f_d_flush_o(f_d_flush),
+        .f_d_bubble_o(f_d_bubble),
+        .d_x_stall_o(d_x_stall),
+        .d_x_flush_o(d_x_flush),
+        .x_m_stall_o(x_m_stall),
+        .x_m_flush_o(x_m_flush),
+        .m_w_flush_o(m_w_flush)
     );
+
 
     // Keeps the design from being optimized away in synthesis: the core is busy
     // while it writes a register, accesses memory, or still holds stores in the SB.

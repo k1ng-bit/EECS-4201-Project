@@ -1,152 +1,173 @@
+
 /*
  * Module: stall_flush_logic
  *
  * Description:
- * Hazard unit of the 5-stage in-order RV32I pipeline, in the words of lecture 7.
- * A data hazard is solved by an interlock (stall), a control hazard by a flush,
- * and a slow memory by holding the pipeline. The pipeline registers are
- * F/D (if_id), D/X (id_ex), X/M (ex_mem) and M/W (mem_wb).
+ * Hazard unit for the five-stage in-order RV32I pipeline.
  *
- * What each case does (rows are in priority order, the first one that applies wins):
+ * Pipeline registers:
+ * F/D = Fetch/Decode
+ * D/X = Decode/Execute
+ * X/M = Execute/Memory
+ * M/W = Memory/Writeback
  *
- *   Case                              PC write enable  F/D       D/X            X/M     M/W
- *   mem_wait: a load or store in MEM  off (frozen)     hold      hold           hold    bubble (flush)
- *     waits for memory
- *   control_hazard: taken branch      on (new PC)      flush     flush          -       -
- *     or jump resolved in EX
- *   data_hazard: RAW on a register    off (frozen)     hold      insert a NOP   -       -
- *     written by EX or MEM
- *   fetch_wait: the instruction       off (frozen)     bubble    -              -       -
- *     for the PC has not arrived
+ * Stall table:
  *
- * "hold" = disable the pipeline register (lecture: "disable F/D pipeline reg"),
- * "flush" and "bubble" = load a NOP into it, "-" = unchanged.
- * Every load sets regwren, so ex_hazard also covers the load-use case.
+ * Stall          Condition                         PC    F/D    D/X    X/M    M/W
+ * ------------------------------------------------------------------------------
+ * Full SB        X/M STORE, SB full, no merge      Hold  Hold   Hold   Hold   NOP
+ * Partial match  X/M LOAD, SB partial match        Hold  Hold   Hold   Hold   NOP
+ * Load read      X/M LOAD, data not ready          Hold  Hold   Hold   Hold   NOP
+ * FENCE          F/D FENCE and older store exists  Hold  Hold   NOP    -      -
+ * Fetch wait     Instruction not ready             Hold  NOP    -      -      -
+ * RAW            Source depends on older result    Hold  Hold   NOP    -      -
  *
- * Inputs:
- *   insn_ready_i                       - IF: the fetched instruction has arrived
- *   id_rs1_i, id_rs2_i, *_valid_i      - ID: source registers of the instruction in D
- *   ex_*_i                             - EX: the instruction one stage ahead
- *   mem_*_i                            - MEM: the instruction two stages ahead,
- *                                        mem_ready_i = its load or store has finished
+ * The first three conditions use the existing m_data_ready signal.
  *
- * Outputs:
- *   pc_en_o                            - PC write enable (0 = PC frozen)
- *   if_id_stall_o, if_id_flush_o,
- *   if_id_bubble_o                     - hold, flush or bubble F/D
- *   id_ex_stall_o, id_ex_flush_o       - hold D/X, or insert a NOP into it
- *   ex_mem_stall_o, ex_mem_flush_o     - hold X/M, or flush it (never: always 0)
- *   mem_wb_flush_o                     - put a bubble into M/W
+ * FENCE waits until:
+ *   1. No older store remains in D/X.
+ *   2. No older store remains in X/M.
+ *   3. The store buffer is empty.
  *
- * TODO: add the EX-store and decode-FENCE inputs, so a FENCE waits in D until every
- *       older store has been written (the store buffer is empty).
- * TODO: rename the ports to the F/D, D/X, X/M, M/W style (f_d_stall_o, d_x_flush_o, ...)
- *       together with the wiring in rv_core.sv.
+ * An older branch or jump redirect in D/X takes priority over
+ * a FENCE in F/D because the FENCE is then on the wrong path.
+ *
+ * "Hold" means disable a pipeline register.
+ * "NOP" means insert a no-operation instruction.
+ *
+ * TODO: Add EX/MEM and MEM/WB data forwarding paths to remove RAW stalls.
+ * TODO: Support FENCE.I instruction-cache synchronization when I$ is added.
  */
 
 module stall_flush_logic (
-    
-    // IF stage: fetch waiter
-    input  logic       insn_ready_i,     // 1 = the instruction for the PC has arrived
 
-    // ID stage: current instruction source registers
-    input  logic [4:0] id_rs1_i,         // source register 1 of the instruction in D
-    input  logic [4:0] id_rs2_i,         // source register 2 of the instruction in D
-    input  logic       id_rs1_valid_i,   // 1 = the instruction in D reads rs1
-    input  logic       id_rs2_valid_i,   // 1 = the instruction in D reads rs2
+    // IF stage: instruction fetch status
+    input  logic       insn_ready_i,
 
-    // EX stage: instruction one stage ahead
-    input  logic [4:0] ex_rd_i,          // destination register of the instruction in EX
-    input  logic       ex_regwren_i,     // 1 = the instruction in EX writes a register
-    input  logic       ex_memren_i,      // 1 = the instruction in EX is a load
-    input  logic       ex_brtaken_i,     // 1 = the branch in EX is taken
-    input  logic       ex_is_jump_i,     // 1 = the instruction in EX is a jump
+    // F/D stage: source registers of the instruction in decode
+    input  logic [4:0] id_rs1_i,
+    input  logic [4:0] id_rs2_i,
+    input  logic       id_rs1_valid_i,
+    input  logic       id_rs2_valid_i,
+    input  logic       c_is_fence_i,
 
-    // MEM stage: instruction two stages ahead
-    input  logic [4:0] mem_rd_i,         // destination register of the instruction in MEM
-    input  logic       mem_regwren_i,    // 1 = the instruction in MEM writes a register
-    input  logic       mem_memren_i,     // 1 = the instruction in MEM is a load
-    input  logic       mem_memwren_i,    // 1 = the instruction in MEM is a store
-    input  logic       mem_ready_i,      // 1 = the load or store in MEM has finished
+    // D/X stage: instruction currently in execute
+    input  logic [4:0] d_x_rd_i,
+    input  logic       d_x_regwren_i,
+    input  logic       d_x_memwren_i,
+    input  logic       d_x_brtaken_i,
+    input  logic       d_x_is_jump_i,
 
-    // Pipeline control outputs
-    output logic       pc_en_o,          // PC write enable: 0 = PC frozen
-    output logic       if_id_stall_o,    // disable F/D: hold its contents
-    output logic       if_id_flush_o,    // F/D gets a NOP after a taken branch or jump
-    output logic       id_ex_flush_o,    // insert a NOP (bubble) into D/X
-    output logic       id_ex_stall_o,    // hold D/X while MEM waits
-    output logic       if_id_bubble_o,   // F/D gets a NOP while the fetch is not ready
-    output logic       ex_mem_flush_o,   // flush X/M: always 0, branches resolve in EX
-    output logic       ex_mem_stall_o,   // hold X/M while MEM waits
-    output logic       mem_wb_flush_o    // put a bubble into M/W while MEM waits
+    // X/M stage: instruction currently in memory
+    input  logic [4:0] x_m_rd_i,
+    input  logic       x_m_regwren_i,
+    input  logic       x_m_memren_i,
+    input  logic       x_m_memwren_i,
+    input  logic       m_data_ready_i,
+
+    // Store buffer status
+    input  logic       m_sb_empty_i,
+
+    // Program counter control
+    output logic       pc_en_o,
+
+    // F/D pipeline register controls
+    output logic       f_d_stall_o,
+    output logic       f_d_flush_o,
+    output logic       f_d_bubble_o,
+
+    // D/X pipeline register controls
+    output logic       d_x_stall_o,
+    output logic       d_x_flush_o,
+
+    // X/M pipeline register controls
+    output logic       x_m_stall_o,
+    output logic       x_m_flush_o,
+
+    // M/W pipeline register control
+    output logic       m_w_flush_o
 );
 
-    // Internal hazard signals
-    logic ex_hazard;        // a source register of D is written by the instruction in EX
-    logic mem_hazard;       // a source register of D is written by the instruction in MEM
-    logic data_hazard;      // RAW hazard: stall (interlock) until the value is in the register file
-    logic control_hazard;   // a taken branch or jump: the fetched instructions are wrong
-    logic fetch_wait;       // the instruction for the PC has not arrived
-    logic mem_wait;         // a load or store in MEM is not finished
+    // Internal hazard conditions
+    logic d_x_hazard;
+    logic x_m_hazard;
+    logic data_hazard;
+    logic control_hazard;
+    logic mem_wait;
+    logic fetch_wait;
+    logic fence_wait;
 
-    // EX-stage RAW hazard
-    assign ex_hazard =
-        ex_regwren_i &&
-        (ex_rd_i != 5'd0) &&
-        ((id_rs1_valid_i && (id_rs1_i == ex_rd_i)) ||
-         (id_rs2_valid_i && (id_rs2_i == ex_rd_i)));
+    // RAW hazard: F/D reads a register written by D/X.
+    assign d_x_hazard =
+        d_x_regwren_i &&
+        (d_x_rd_i != 5'd0) &&
+        ((id_rs1_valid_i && (id_rs1_i == d_x_rd_i)) ||
+         (id_rs2_valid_i && (id_rs2_i == d_x_rd_i)));
 
-    // MEM-stage RAW hazard
-    assign mem_hazard =
-        mem_regwren_i &&
-        (mem_rd_i != 5'd0) &&
-        ((id_rs1_valid_i && (id_rs1_i == mem_rd_i)) ||
-         (id_rs2_valid_i && (id_rs2_i == mem_rd_i)));
+    // RAW hazard: F/D reads a register written by X/M.
+    assign x_m_hazard =
+        x_m_regwren_i &&
+        (x_m_rd_i != 5'd0) &&
+        ((id_rs1_valid_i && (id_rs1_i == x_m_rd_i)) ||
+         (id_rs2_valid_i && (id_rs2_i == x_m_rd_i)));
 
-    // Any data hazard requires a stall
-    // load_use is covered by ex_hazard where every load sets regwren
-    assign data_hazard =
-        ex_hazard ||
-        mem_hazard;
+    // Combine the unresolved register dependencies.
+    assign data_hazard = d_x_hazard || x_m_hazard;
 
-    // Taken branch or jump creates a control hazard
-    assign control_hazard =
-        ex_brtaken_i ||
-        ex_is_jump_i;
+    // Older branch or jump resolved in D/X redirects execution.
+    assign control_hazard = d_x_brtaken_i || d_x_is_jump_i;
 
-    // Stall PC and IF/ID gets a bubble as instruction is not ready and there is no control hazard
-    assign fetch_wait = !insn_ready_i && !control_hazard; 
+    // Full SB, partial match and unfinished load read use m_data_ready.
+    assign mem_wait =
+        (x_m_memren_i || x_m_memwren_i) && !m_data_ready_i;
 
-    assign mem_wait = (mem_memren_i || mem_memwren_i) && !mem_ready_i;
+    // FENCE waits for older stores in D/X, X/M and the store buffer.
+    assign fence_wait =
+        c_is_fence_i &&
+        (d_x_memwren_i || x_m_memwren_i || !m_sb_empty_i) &&
+        !control_hazard;
 
-    // Stall PC when a data hazard is present
+    // Fetch waits when the instruction at the current PC is unavailable.
+    assign fetch_wait = !insn_ready_i && !control_hazard;
+
+    // PC moves on redirect, otherwise it waits for unresolved hazards.
     assign pc_en_o =
-        !mem_wait && !(data_hazard && !control_hazard) && !fetch_wait;
+        !mem_wait &&
+        (control_hazard ||
+         !(fence_wait || data_hazard || fetch_wait));
 
-    // Hold IF/ID during a data hazard or memory wait.
-    assign if_id_stall_o =
-        mem_wait || (data_hazard && !control_hazard);
+    // Hold F/D during memory waits, FENCE waits or RAW hazards.
+    // A redirect takes priority over a wrong-path FENCE or RAW hazard.
+    assign f_d_stall_o =
+        mem_wait ||
+        (!control_hazard && (fence_wait || data_hazard));
 
-    // Flush IF/ID after a taken branch or jump as long as memory is not waiting
-    assign if_id_flush_o =
-        !mem_wait && control_hazard;
+    // Flush F/D after an older branch or jump redirect.
+    assign f_d_flush_o = !mem_wait && control_hazard;
 
-    // Bubble at IF/ID when waiting for fetch and no data hazard and no memory wait
-    assign if_id_bubble_o = !mem_wait && fetch_wait && !data_hazard;
+    // Insert a bubble in F/D when fetch is waiting and no other hazard applies.
+    assign f_d_bubble_o =
+        !mem_wait &&
+        !control_hazard &&
+        fetch_wait &&
+        !data_hazard &&
+        !fence_wait;
 
-    // Insert a bubble into ID/EX for a data hazard
-    // or flush it for a taken branch/jump
-    assign id_ex_flush_o =
-        !mem_wait   &&
-        (data_hazard ||
-        control_hazard);
+    // Hold D/X while an X/M memory operation is unfinished.
+    assign d_x_stall_o = mem_wait;
 
-    // EX/MEM is not flushed by Stage 2 hazard logic
-    assign ex_mem_flush_o =
-        1'b0;
-    
-    assign id_ex_stall_o = mem_wait;    // while the memory is waiting, hold ID/EX
-    assign ex_mem_stall_o = mem_wait;   // while memory waits, hold EX/MEM
-    assign mem_wb_flush_o = mem_wait;   // while memory waits, flush MEM/WB
+    // Insert a NOP into D/X for a redirect, RAW hazard or FENCE wait.
+    assign d_x_flush_o =
+        !mem_wait &&
+        (control_hazard || data_hazard || fence_wait);
+
+    // Hold X/M while the current memory operation is unfinished.
+    assign x_m_stall_o = mem_wait;
+
+    // Branches resolve in EX, so this hazard unit never flushes X/M.
+    assign x_m_flush_o = 1'b0;
+
+    // Insert a bubble into M/W while memory is waiting.
+    assign m_w_flush_o = mem_wait;
 
 endmodule
