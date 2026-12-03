@@ -115,11 +115,12 @@ module control #(
             `R_TYPE:      alusel_o = decode_r_alu(funct3_i, funct7_i);
             `I_TYPE:      alusel_o = decode_i_alu(funct3_i, funct7_i);
             `I_TYPE_L,
-            `I_TYPE_JALR,
-            `S_TYPE,
-            `B_TYPE,
-            `J_TYPE,
-            `U_TYPE_AUIPC: alusel_o = `ALU_ADD;
+`I_TYPE_JALR,
+`S_TYPE,
+`B_TYPE,
+`J_TYPE,
+`U_TYPE_AUIPC,
+`U_TYPE_LUI: alusel_o = `ALU_ADD;
             default:      alusel_o = `ALU_NOP;
         endcase
     end
