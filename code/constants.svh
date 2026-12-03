@@ -9,14 +9,17 @@
 
 parameter logic [31:0] ZERO = 32'd0;
 
-// Memory latency in clock cycle. Set to 50 clock cycles as per prof feedback
-// for 1 - answer arrives in next clock edge, for 50 - answer takes 50 clock ticks
-parameter int MEM_LATENCY = 1;
-
-// Separate fetch and data latencies (Stage 4 plan, decision 7). Both default to
-// MEM_LATENCY; main_memory switches its two waiters over to these names.
-parameter int FETCH_LATENCY = MEM_LATENCY;   // cycles for one instruction fetch
-parameter int DATA_LATENCY  = MEM_LATENCY;   // cycles for one load read or one store write
+// Memory latencies in clock cycles (milestone feedback: fetch in 1 cycle, and a
+// pipelined data memory that takes 50 cycles per access). Both must be at least 1.
+// Override at build time with -DFETCH_LAT=n or -DDATA_LAT=n.
+`ifndef FETCH_LAT
+  `define FETCH_LAT 1
+`endif
+`ifndef DATA_LAT
+  `define DATA_LAT 50
+`endif
+parameter int FETCH_LATENCY = `FETCH_LAT;   // cycles from a new PC to its instruction
+parameter int DATA_LATENCY  = `DATA_LAT;    // cycles from a data request to its result
 
 // Memory map
 parameter logic [31:0] MEM_BASE_ADDR     = 32'h0100_0000;  // address of the first byte of memory
