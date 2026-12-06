@@ -36,13 +36,18 @@ int main(int argc, char **argv) {
 #if VM_TRACE
         tfp->dump(Verilated::time());
 #endif
-        Verilated::timeInc(1);
+        if (Verilated::gotFinish()) break;
+        if (!tb->eventsPending()) {
+            VL_FATAL_MT(__FILE__, __LINE__, "", "Simulation stopped without a result");
+        }
+        Verilated::threadContextp()->time(tb->nextTimeSlot());
     }
 
 #if VM_TRACE
     tfp->close();
     delete tfp;
 #endif
+    tb->final();
     delete tb;
     return 0;
 }

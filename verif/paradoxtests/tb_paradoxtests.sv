@@ -1,21 +1,26 @@
 
 `timescale 1ns/1ps
+`include "constants.svh"
 
 module tb_paradoxtests;
     logic clk = 0;
-    logic reset = 1;
+    logic rst = 1;
     int cycles = 0;
     string test_name;
 
     rv_core hut (
         .clk(clk),
-        .reset(reset)
+        .reset(rst)
     );
+
+    localparam bit ALLOW_MAIN_RETURN = 0;
+    `include "program_completion.svh"
+    bit uses_x31;
 
     // Connect verification assertions to the actual processor signals.
     paradoxtests_pipeline_checks pipeline_checks (
         .clk(clk),
-        .reset(reset),
+        .reset(rst),
         .pc_stall(!hut.pc_en),
         .if_id_flush(hut.f_d_flush || hut.f_d_bubble),
         .pc(hut.f_pc),
@@ -48,7 +53,7 @@ module tb_paradoxtests;
     endtask
 
     // Check architectural register zero.
-    a_x0: assert property (@(posedge clk) disable iff (reset)
+    a_x0: assert property (@(posedge clk) disable iff (rst)
         hut.register_file1.x[0] == 32'b0)
         else $fatal(1, "x0 changed");
 
@@ -57,22 +62,19 @@ module tb_paradoxtests;
             $fatal(1, "Missing +TEST");
 
         repeat (3) step_cycle();
-        reset = 0;
+        rst = 0;
         cycles = 0;
 
-        // Paradox tests write x31 = 1 on completion; the 13 pipeline listing
-        // programs terminate when ecall (32'h00000073) enters decode (preceded
-        // by four NOPs), followed by a brief drain of the remaining stages.
-        while (hut.register_file1.x[31] == 0 &&
-               hut.f_d_insn !== 32'h00000073 &&
-               cycles < 20000)
+        // The five assembly hazards publish x31=1/2 in WB. The listing
+        // images use ECALL and may freely use x31 as an ordinary register.
+        uses_x31 = test_name == "load_use" || test_name == "raw_distance" ||
+                   test_name == "branch_delay" || test_name == "jalr_flush" ||
+                   test_name == "x0_hazard";
+        while ((uses_x31 ? hut.register_file1.x[31] == 0 : retired_end != ECALL_END)
+               || !drained) begin
+            if (cycles >= 20000) $fatal(1, "Test timed out: %s", test_name);
             step_cycle();
-
-        if (cycles >= 20000)
-            $fatal(1, "Test timed out: %s", test_name);
-
-        if (hut.f_d_insn === 32'h00000073)
-            repeat (5) step_cycle();
+        end
 
         check_reg_val(0, 0);
 

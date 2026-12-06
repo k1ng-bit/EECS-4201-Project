@@ -11,10 +11,10 @@
 `include "constants.svh"
 
 module branch_control #(
-    parameter int DWIDTH = 32    // operand width in bits
+    parameter int DWIDTH = XLEN    // operand width in bits
 )(
-    input  logic [6:0]        opcode_i,  // instruction opcode
-    input  logic [2:0]        funct3_i,  // funct3 selects signed vs unsigned (BrUn)
+    input  logic [OPCODE_W-1:0]        opcode_i,  // instruction opcode
+    input  logic [FUNCT3_W-1:0]        funct3_i,  // funct3 selects signed vs unsigned (BrUn)
     input  logic [DWIDTH-1:0] rs1_i,     // source register 1 value
     input  logic [DWIDTH-1:0] rs2_i,     // source register 2 value
 

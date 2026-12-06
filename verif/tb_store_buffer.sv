@@ -91,6 +91,8 @@ module sb_test #(
 
     //---------- Reference model state ----------//
     entry_t      model [$];    // [0 .. inflight-1] = sent/in-flight, [inflight .. end] = unsent
+    bit          observe_sends;         // enabled for S1, including its final drain
+    logic [DWIDTH-1:0] sent_mem [4];    // reconstructed only from accepted DUT sends
     int          inflight;     // number of sent stores not yet freed by write_done
     logic [31:0] rng;
     int          checks;
@@ -241,7 +243,7 @@ module sb_test #(
 
         m_idx     = model_merge_idx(st, a, b);
         exp_sv    = (int'(model.size()) > inflight) && !(m_idx >= 0 && m_idx == inflight);
-        allocate  = st && (int'(model.size()) < DEPTH) && !(m_idx >= 0);
+        allocate  = st && (b != '0) && (int'(model.size()) < DEPTH) && !(m_idx >= 0);
         accept    = sa && exp_sv;
         free_head = wd && ((inflight > 0) || accept);
 
@@ -303,6 +305,13 @@ module sb_test #(
             else                          no_matches++;
         end
 
+        // The DUT drives the data port before this edge. Sample its actual handshake.
+        if (observe_sends && send_valid && send_accepted) begin
+            check("sent address is in the S1 window", (send_address < 16) && (send_address[1:0] == 0));
+            if (send_address < 16)
+                for (int lane = 0; lane < BYTES; lane++)
+                    if (send_be[lane]) sent_mem[send_address >> 2][lane*8 +: 8] = send_value[lane*8 +: 8];
+        end
         @(posedge clk);
         update_model(st, st_a, st_b, st_v, sa, wd);
         #1;
@@ -497,6 +506,11 @@ module sb_test #(
         do_load_expect(word_addr(2), WORD_BE, FORWARD, VALUE_B);
         do_done();
         check("empty after second done", empty);
+        do_store(word_addr(3), WORD_BE, VALUE_A);
+        do_accept_and_done();
+        check("first send completes immediately with no prior in-flight write",
+              empty && int'(dut.sb_inflight) == 0);
+        do_load_expect(word_addr(3), WORD_BE, NONE, '0);
         end_case();
 
         begin_case("C8  done order and youngest match across pointer wrap");
@@ -553,7 +567,10 @@ module sb_test #(
         do_store(word_addr(1), '0, VALUE_A);
         do_load_expect(word_addr(1), WORD_BE, NONE, '0);
         do_store(word_addr(1), '0, VALUE_B);
-        check("zero-be store did not merge", int'(dut.sb_count) == 2);
+        check("zero-mask stores leave the buffer empty", empty);
+        do_store(word_addr(1), WORD_BE, VALUE_A);
+        do_store(word_addr(1), '0, VALUE_B);
+        do_load_expect(word_addr(1), WORD_BE, FORWARD, VALUE_A);
         drain();
         end_case();
 `endif
@@ -573,7 +590,7 @@ module sb_test #(
             int                cyc;
             int                done_q [$];       // scheduled write_done cycles (in order)
             logic [DWIDTH-1:0] gold_mem [4];     // architectural memory updated on allocate/merge
-            logic [DWIDTH-1:0] sent_mem [4];     // memory updated from DUT send_* on send_accepted
+            observe_sends = 1;
 
             clear_counters();
             for (int w = 0; w < 4; w++) begin
@@ -617,15 +634,10 @@ module sb_test #(
                         if (b[k]) gold_mem[widx][k*8 +: 8] = v[k*8 +: 8];
                 end
 
-                // Update sent_mem from the DUT's send_* outputs when accepted.
+                // Schedule in-order completions. cycle() samples the actual send payload.
                 if (sa) begin
-                    int sw_idx;
                     int lat;
                     int finish_cyc;
-                    sw_idx = int'(model[inflight].address >> 2);
-                    for (int k = 0; k < BYTES; k++)
-                        if (model[inflight].be[k])
-                            sent_mem[sw_idx][k*8 +: 8] = model[inflight].value[k*8 +: 8];
                     lat = 1 + rand_below(50);
                     finish_cyc = cyc + lat;
                     if (done_q.size() > 0 && finish_cyc <= done_q[$])
@@ -638,16 +650,8 @@ module sb_test #(
                 cycle(st, a, b, v, ld, a, b, sa, wd);
             end
 
-            // Drain remaining entries and apply their writes to sent_mem.
-            while (int'(model.size()) > inflight) begin
-                int sw_idx;
-                sw_idx = int'(model[inflight].address >> 2);
-                for (int k = 0; k < BYTES; k++)
-                    if (model[inflight].be[k])
-                        sent_mem[sw_idx][k*8 +: 8] = model[inflight].value[k*8 +: 8];
-                do_accept();
-            end
-            while (inflight > 0) do_done();
+            drain();
+            observe_sends = 0;
 
             for (int w = 0; w < 4; w++)
                 check("final memory word matches golden model", sent_mem[w] === gold_mem[w]);

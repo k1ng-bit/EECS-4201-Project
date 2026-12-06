@@ -19,6 +19,8 @@ build() {
     echo "Built $out.x"
 }
 
+build sb-invalid-access sb-invalid-access.s
+build sb-drain sb-drain.s
 build sb-store-load sb-store-load.s
 build sb-burst sb-burst.s
 build sb-merge sb-merge.s

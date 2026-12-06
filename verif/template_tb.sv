@@ -53,7 +53,6 @@ module template_tb;
         .rs1_i(rs1),
         .rs2_i(rs2),
         .funct3_i(),
-        .funct7_i(),
         .opcode_i(opcode),
         .imm_i(),
         .alusel_i(alusel),

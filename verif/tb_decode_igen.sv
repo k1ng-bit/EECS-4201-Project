@@ -7,7 +7,6 @@ module tb_decode_igen;
     localparam int DWIDTH = 32;
     localparam int AWIDTH = 32;
 
-    logic clk, rst;
     logic [31:0] insn, pc;
     logic [31:0] pc_out, insn_out, imm;
     logic [6:0] opcode, funct7;
@@ -18,19 +17,12 @@ module tb_decode_igen;
     int checks = 0;
 
     decode #(.DWIDTH(DWIDTH), .AWIDTH(AWIDTH)) dec (
-        .clk(clk), .rst(rst),
         .insn_i(insn), .pc_i(pc),
         .pc_o(pc_out), .insn_o(insn_out),
         .opcode_o(opcode), .rd_o(rd),
         .rs1_o(rs1), .rs2_o(rs2),
         .funct7_o(funct7), .funct3_o(funct3),
-        .shamt_o(shamt), .imm_o()
-    );
-
-    igen #(.DWIDTH(DWIDTH)) imm_gen (
-        .opcode_i(insn[6:0]),
-        .insn_i(insn),
-        .imm_o(imm)
+        .shamt_o(shamt), .imm_o(imm)
     );
 
     task automatic check(input string name, input logic condition);
@@ -46,9 +38,12 @@ module tb_decode_igen;
         #1;
     endtask
 
+    task automatic check_imm(input string name, input logic [31:0] instruction, input int offset);
+        drive(instruction);
+        check(name, $signed(imm) == offset);
+    endtask
+
     initial begin
-        clk = 0;
-        rst = 0;
         pc = 32'h1000;
         insn = 0;
 
@@ -83,7 +78,7 @@ module tb_decode_igen;
         check("B immediate zero", imm == 32'd0);
 
         drive(32'hFE310FE3);
-        check("B negative immediate", $signed(imm) < 0);
+        check("B negative immediate", $signed(imm) == -2);
 
         // U-type LUI immediate.
         drive(32'h123450B7);
@@ -103,7 +98,19 @@ module tb_decode_igen;
 
         // J-type negative immediate.
         drive(32'hFFDFF0EF);
-        check("J negative immediate", $signed(imm) < 0);
+        check("J negative immediate", $signed(imm) == -4);
+
+        // Extremes and isolated shuffled bits distinguish B/J immediate permutations.
+        check_imm("I min", 32'h80010093, -2048);
+        check_imm("I max", 32'h7FF10093, 2047);
+        check_imm("S min", 32'h80312023, -2048);
+        check_imm("S max", 32'h7E312FA3, 2047);
+        check_imm("B min", 32'h80310063, -4096);
+        check_imm("B max", 32'h7E310FE3, 4094);
+        check_imm("B bit 11", 32'h003100E3, 2048);
+        check_imm("J min", 32'h800000EF, -1048576);
+        check_imm("J max", 32'h7FFFF0EF, 1048574);
+        check_imm("J bit 11", 32'h001000EF, 2048);
 
         // Shift amount extraction.
         drive(32'h01F11093);

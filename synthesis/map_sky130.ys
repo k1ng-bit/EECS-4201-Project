@@ -1,0 +1,9 @@
+# Input design must already be elaborated and selected by hierarchy -top.
+proc; opt
+memory; opt
+fsm; opt
+techmap; opt
+flatten; opt
+dfflibmap -liberty synthesis/sky130nm.lib
+abc -liberty synthesis/sky130nm.lib -D 10000 -script "+strash;dch;map -B 0.9;topo;stime -c;buffer -c;upsize -c;dnsize -c;stime -p"
+setundef -zero

@@ -22,8 +22,8 @@
 `include "constants.svh"
 
 module rv_core #(
-    parameter int AWIDTH = 32,   // address width
-    parameter int DWIDTH = 32    // data width
+    parameter int AWIDTH = XLEN,   // address width
+    parameter int DWIDTH = XLEN    // data width
 )(
     input logic clk,     // clock
     input logic reset    // asynchronous active-high reset
@@ -95,12 +95,12 @@ module rv_core #(
     logic [FUNCT7_W-1:0]  d_funct7;   // funct7 field
     logic [FUNCT3_W-1:0]  d_funct3;   // funct3 field
 
+    logic [DWIDTH-1:0] d_imm;         // decoded immediate used by the execute stage
+
     decode #(
         .AWIDTH(AWIDTH),
         .DWIDTH(DWIDTH)
     ) decode1 (
-        .clk(clk),
-        .rst(reset),
         .insn_i(f_d_insn),
         .pc_i(f_d_pc),
         .pc_o(),             // unused: the pipeline registers carry the PC
@@ -112,22 +112,11 @@ module rv_core #(
         .funct7_o(d_funct7),
         .funct3_o(d_funct3),
         .shamt_o(),          // unused: the shift amount comes from the immediate
-        .imm_o()             // unused: the immediate comes from igen
-    );
-
-    logic [DWIDTH-1:0] d_imm;         // immediate from igen
-
-    igen #(
-        .DWIDTH(DWIDTH)
-    ) igen1 (
-        .opcode_i(d_opcode),
-        .insn_i(f_d_insn),
         .imm_o(d_imm)
     );
 
     // Control signals (lecture 6 names in brackets)
     logic                c_pcsel;     // [PCSel] the instruction is a jump
-    logic                c_immsel;    // [ImmSel] the instruction has an immediate
     logic                c_regwren;   // [RegWEn] write rd in WB
     logic                c_rs1sel;    // the instruction reads rs1 (used by the hazard unit)
     logic                c_rs2sel;    // the instruction reads rs2 (used by the hazard unit)
@@ -137,15 +126,12 @@ module rv_core #(
     logic [ALUSEL_W-1:0] c_alusel;    // [ALUSel] ALU operation
     logic                c_is_fence;  // the instruction in ID is a FENCE (no-op, will hold for older stores)
 
-    control #(
-        .DWIDTH(DWIDTH)
-    ) control1 (
-        .insn_i(f_d_insn),
+    control control1 (
         .opcode_i(d_opcode),
         .funct7_i(d_funct7),
         .funct3_i(d_funct3),
         .pcsel_o(c_pcsel),
-        .immsel_o(c_immsel),
+        .immsel_o(),         // available to the unit bench; opcode selects the ALU input here
         .regwren_o(c_regwren),
         .rs1sel_o(c_rs1sel),
         .rs2sel_o(c_rs2sel),
@@ -186,7 +172,6 @@ module rv_core #(
     logic [REG_IDX_W-1:0] d_x_rs1;        // source register 1 (kept for a future bypass unit)
     logic [REG_IDX_W-1:0] d_x_rs2;        // source register 2 (kept for a future bypass unit)
     logic [FUNCT3_W-1:0]  d_x_funct3;     // funct3 field
-    logic [FUNCT7_W-1:0]  d_x_funct7;     // funct7 field
     logic [OPCODE_W-1:0]  d_x_opcode;     // opcode field
     logic                 d_x_pcsel;      // [PCSel] the instruction is a jump
     logic                 d_x_regwren;    // [RegWEn]
@@ -231,7 +216,7 @@ module rv_core #(
         .rs1_o(d_x_rs1),
         .rs2_o(d_x_rs2),
         .funct3_o(d_x_funct3),
-        .funct7_o(d_x_funct7),
+        .funct7_o(),         // ALU operation was decoded in ID
         .opcode_o(d_x_opcode),
         .pcsel_o(d_x_pcsel),
         .regwren_o(d_x_regwren),
@@ -264,7 +249,6 @@ module rv_core #(
         .rs1_i(alu_a),
         .rs2_i(alu_b),
         .funct3_i(d_x_funct3),
-        .funct7_i(d_x_funct7),
         .opcode_i(d_x_opcode),
         .imm_i(d_x_imm),
         .alusel_i(d_x_alusel),

@@ -22,8 +22,8 @@
 `include "constants.svh"
 
 module writeback #(
-    parameter int DWIDTH = 32,   // data width
-    parameter int AWIDTH = 32    // address width
+    parameter int DWIDTH = XLEN,   // data width
+    parameter int AWIDTH = XLEN    // address width
 )(
     input  logic [AWIDTH-1:0]  pc_i,              // PC of the instruction in WB
     input  logic [DWIDTH-1:0]  alu_res_i,         // ALU result

@@ -39,75 +39,77 @@
  * TODO: Support FENCE.I instruction-cache synchronization when I$ is added.
  */
 
+`include "constants.svh"
+
 module stall_flush_logic (
 
     // IF stage: instruction fetch status
-    input  logic       insn_ready_i,
+    input  logic       insn_ready_i,       // IF has the instruction at the current PC
 
     // F/D stage: source registers of the instruction in decode
-    input  logic [4:0] id_rs1_i,
-    input  logic [4:0] id_rs2_i,
-    input  logic       id_rs1_valid_i,
-    input  logic       id_rs2_valid_i,
-    input  logic       c_is_fence_i,
+    input  logic [REG_IDX_W-1:0] id_rs1_i, // first source index in decode
+    input  logic [REG_IDX_W-1:0] id_rs2_i, // second source index in decode
+    input  logic       id_rs1_valid_i,     // decode actually consumes rs1
+    input  logic       id_rs2_valid_i,     // decode actually consumes rs2
+    input  logic       c_is_fence_i,       // decode holds a data FENCE
 
     // D/X stage: instruction currently in execute
-    input  logic [4:0] d_x_rd_i,
-    input  logic       d_x_regwren_i,
-    input  logic       d_x_memwren_i,
-    input  logic       d_x_brtaken_i,
-    input  logic       d_x_is_jump_i,
+    input  logic [REG_IDX_W-1:0] d_x_rd_i, // destination of the instruction in EX
+    input  logic       d_x_regwren_i,      // EX will write its destination
+    input  logic       d_x_memwren_i,      // EX holds an older store
+    input  logic       d_x_brtaken_i,      // EX resolved a taken conditional branch
+    input  logic       d_x_is_jump_i,      // EX resolved an unconditional jump
 
     // X/M stage: instruction currently in memory
-    input  logic [4:0] x_m_rd_i,
-    input  logic       x_m_regwren_i,
-    input  logic       x_m_memren_i,
-    input  logic       x_m_memwren_i,
-    input  logic       m_data_ready_i,
+    input  logic [REG_IDX_W-1:0] x_m_rd_i, // destination of the instruction in MEM
+    input  logic       x_m_regwren_i,      // MEM will write its destination
+    input  logic       x_m_memren_i,       // MEM holds a load
+    input  logic       x_m_memwren_i,      // MEM holds a store
+    input  logic       m_data_ready_i,     // the memory operation may advance
 
     // Store buffer status
-    input  logic       m_sb_empty_i,
+    input  logic       m_sb_empty_i,       // every buffered store has finished writing
 
     // Program counter control
-    output logic       pc_en_o,
+    output logic       pc_en_o,            // advance or redirect the PC
 
     // F/D pipeline register controls
-    output logic       f_d_stall_o,
-    output logic       f_d_flush_o,
-    output logic       f_d_bubble_o,
+    output logic       f_d_stall_o,        // retain the decoded instruction
+    output logic       f_d_flush_o,        // discard the wrong-path fetch
+    output logic       f_d_bubble_o,       // insert a NOP for an unavailable fetch
 
     // D/X pipeline register controls
-    output logic       d_x_stall_o,
-    output logic       d_x_flush_o,
+    output logic       d_x_stall_o,        // hold EX during a memory wait
+    output logic       d_x_flush_o,        // insert a bubble into EX
 
     // X/M pipeline register controls
-    output logic       x_m_stall_o,
-    output logic       x_m_flush_o,
+    output logic       x_m_stall_o,        // hold the current memory operation
+    output logic       x_m_flush_o,        // always low because redirects resolve in EX
 
     // M/W pipeline register control
-    output logic       m_w_flush_o
+    output logic       m_w_flush_o         // insert a bubble into WB
 );
 
     // Internal hazard conditions
-    logic d_x_hazard;
-    logic x_m_hazard;
-    logic data_hazard;
-    logic control_hazard;
-    logic mem_wait;
-    logic fetch_wait;
-    logic fence_wait;
+    logic d_x_hazard;   // decode depends on an EX destination
+    logic x_m_hazard;   // decode depends on a MEM destination
+    logic data_hazard;   // a source value has not reached WB
+    logic control_hazard;   // EX redirects the PC
+    logic mem_wait;   // MEM must hold its current access
+    logic fetch_wait;   // IF is waiting for the instruction at the current PC
+    logic fence_wait;   // a correct-path FENCE waits for an older store
 
     // RAW hazard: F/D reads a register written by D/X.
     assign d_x_hazard =
         d_x_regwren_i &&
-        (d_x_rd_i != 5'd0) &&
+        (d_x_rd_i != REG_X0) &&
         ((id_rs1_valid_i && (id_rs1_i == d_x_rd_i)) ||
          (id_rs2_valid_i && (id_rs2_i == d_x_rd_i)));
 
     // RAW hazard: F/D reads a register written by X/M.
     assign x_m_hazard =
         x_m_regwren_i &&
-        (x_m_rd_i != 5'd0) &&
+        (x_m_rd_i != REG_X0) &&
         ((id_rs1_valid_i && (id_rs1_i == x_m_rd_i)) ||
          (id_rs2_valid_i && (id_rs2_i == x_m_rd_i)));
 

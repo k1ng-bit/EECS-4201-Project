@@ -24,8 +24,8 @@
 `include "constants.svh"
 
 module mem_wb_reg #(
-    parameter int AWIDTH = 32,   // address width
-    parameter int DWIDTH = 32    // data width
+    parameter int AWIDTH = XLEN,   // address width
+    parameter int DWIDTH = XLEN    // data width
 )(
     input  logic                 clk,          // clock
     input  logic                 rst,          // asynchronous active-high reset
