@@ -45,9 +45,8 @@
 `include "constants.svh"
 
 module main_memory #(
-    parameter int AWIDTH = 32,                          // address width
-    parameter int DWIDTH = 32,                          // data width
-    parameter int LINECOUNT = 1000,                     // words read from the program image
+    parameter int AWIDTH = XLEN,                          // address width
+    parameter int DWIDTH = XLEN,                          // data width
     parameter logic [AWIDTH-1:0] BASE_ADDR = MEM_BASE_ADDR, // address of the first byte of memory
     parameter int FETCH_LAT = FETCH_LATENCY,            // cycles from a new PC to its instruction
     parameter int DATA_LAT  = DATA_LATENCY              // cycles from a data request to its result
@@ -75,12 +74,7 @@ module main_memory #(
 );
 
     localparam int BYTES = DWIDTH / 8;   // bytes per word
-`ifdef SYNTHESIS
-    localparam int MEM_BYTES = 1024;     // a small array keeps synthesis fast
-`else
-    localparam int MEM_BYTES = `MEM_DEPTH;
-`endif
-    localparam int MEM_WORDS = MEM_BYTES / BYTES;   // words in the array
+    localparam int MEM_WORDS = RAM_BYTES / BYTES;
 
     // One data request on its way through the pipeline.
     typedef struct packed {
@@ -94,22 +88,21 @@ module main_memory #(
     logic [DWIDTH-1:0] main_memory [0:MEM_WORDS-1];   // the memory array, one word per entry
 
 `ifndef SYNTHESIS
-    logic [DWIDTH-1:0] temp_memory [0:LINECOUNT-1];   // program image, read from MEM_PATH
-
-    // Loads the program image into the array (simulation only).
-    initial begin
+    // Zero-fill uninitialized locations and accept images up to the physical RAM size.
+    initial begin : load_image
         string mem_path;
-        if ($value$plusargs("MEM_PATH=%s", mem_path))
-            $readmemh(mem_path, temp_memory);
+        int image_file;
+        if (!$value$plusargs("MEM_PATH=%s", mem_path)) begin
 `ifdef MEM_PATH
-        else if (`MEM_PATH != "")
-            $readmemh(`MEM_PATH, temp_memory);
+            mem_path = `MEM_PATH;
 `endif
-        else
-            $fatal(1, "MEM_PATH not provided");
-        for (int i = 0; i < MEM_WORDS; i++)
-            main_memory[i] = (i < LINECOUNT) ? temp_memory[i] : '0;
-        $display("MEMORY: Loaded program");
+        end
+        image_file = $fopen(mem_path, "r");
+        if (image_file == 0) $fatal(1, "Could not open program image '%s'", mem_path);
+        $fclose(image_file);
+        foreach (main_memory[i]) main_memory[i] = '0;
+        $readmemh(mem_path, main_memory);
+        $display("MEMORY: Loaded %s", mem_path);
     end
 `endif
 
@@ -127,7 +120,7 @@ module main_memory #(
 
     assign insn_ready_o = (f_wait_cnt == FETCH_LAT);
     assign pc_word      = (pc_i - BASE_ADDR) >> 2;
-    assign pc_in_range  = (pc_i >= BASE_ADDR) && (pc_i + 32'd3 < BASE_ADDR + MEM_BYTES);
+    assign pc_in_range  = (pc_i >= BASE_ADDR) && (pc_i - BASE_ADDR <= RAM_BYTES - BYTES);
 
     // Instruction read: the word at pc_i, or INSN_OUT_OF_RANGE outside memory.
     always_ff @(posedge clk or posedge rst) begin : insn_read
@@ -181,10 +174,10 @@ module main_memory #(
     assign dmem_wdone_o  = dmem_last.valid && dmem_last.write;
 
     // Array write: a finishing write updates its enabled bytes. The array itself has
-    // no reset, because it holds the loaded program (an open question for the final
-    // meeting); during reset no request is valid, so nothing is written.
+    // no reset: both the loaded program and committed stores survive a core reset.
+    // Reset cancels outstanding requests before they can reach the array.
     always_ff @(posedge clk) begin : dmem_array_write
-        if (dmem_wdone_o && last_in_range)
+        if (!rst && dmem_wdone_o && last_in_range)
             for (int b = 0; b < BYTES; b++)
                 if (dmem_last.be[b]) main_memory[last_word][b*8 +: 8] <= dmem_last.wdata[b*8 +: 8];
     end

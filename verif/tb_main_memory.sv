@@ -35,7 +35,6 @@
  */
 
 `timescale 1ns/1ps
-`include "constants.svh"
 
 // A small memory keeps the bench fast; the program image is the first sample program.
 `ifndef MEM_DEPTH
@@ -44,6 +43,7 @@
 `ifndef MEM_PATH
   `define MEM_PATH "tests/sample-bmarks/test1.x"
 `endif
+`include "constants.svh"
 
 // One run of the whole suite at one (fetch, data) latency setting.
 module mm_test #(
@@ -100,7 +100,7 @@ module mm_test #(
     );
 
     //---------- Testbench state ----------//
-    logic [31:0] image [0:999];          // the program image, as loaded into memory
+    logic [31:0] image [0:MEM_WORDS-1];          // the program image, as loaded into memory
     logic [31:0] model [0:MEM_WORDS-1];  // reference copy of the array
     pending_t    pending [$];            // requests taken and not yet finished
     int          cyc;                    // cycle number
@@ -216,13 +216,15 @@ module mm_test #(
 
     //---------- The test sequence ----------//
     initial begin
+        string image_path;
+        if (!$value$plusargs("MEM_PATH=%s", image_path)) image_path = `MEM_PATH;
         done = 1'b0;  errors = 0;  checks = 0;  cyc = 0;  rng = 32'(SEED);
         reads = 0;  writes = 0;
         rst = 1'b1;  pc = BASE;  insn_taken = 1'b0;
         req_valid = 1'b0;  req_write = 1'b0;  req_addr = '0;  req_wdata = '0;  req_be = '0;
-        for (int i = 0; i < 1000; i++) image[i] = '0;
-        $readmemh(`MEM_PATH, image);
-        for (int i = 0; i < MEM_WORDS; i++) model[i] = (i < 1000) ? image[i] : '0;
+        foreach (image[i]) image[i] = '0;
+        $readmemh(image_path, image);
+        foreach (model[i]) model[i] = image[i];
         wait (start);
         $display("---- main memory, fetch %0d, data %0d ----", FETCH_LAT, DATA_LAT);
         @(posedge clk);
@@ -274,6 +276,8 @@ module mm_test #(
 
         begin_case("C5  a fetch outside memory returns INSN_OUT_OF_RANGE");
         fetch_check(BASE + 32'(MEM_BYTES), INSN_OUT_OF_RANGE);
+        fetch_check(32'hFFFF_FFFC, INSN_OUT_OF_RANGE);
+        fetch_check(32'hFFFF_FFFF, INSN_OUT_OF_RANGE);
         fetch_check(BASE, image[0]);
         end_case();
 
@@ -286,6 +290,13 @@ module mm_test #(
         repeat (3) write(32'h408, 32'hDEAD_0003, 4'b1111);   // not taken while reset is held
         rst = 1'b0;
         repeat (DATA_LAT + 2) idle_step();   // nothing may finish
+        fetch_check(BASE, image[0]);
+        read(32'h304);
+        drain();
+        check("committed data survived reset", last_read === 32'h11AA_3344);
+        read(32'h404);
+        drain();
+        check("last in-flight write was cancelled", last_read === image[32'h404 >> 2]);
         read(32'h400);
         drain();
         check("a dropped write left the word alone", last_read === model_read(32'h400));

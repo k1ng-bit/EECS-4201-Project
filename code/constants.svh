@@ -1,13 +1,9 @@
-/*
- * Good practice to define constants and refer to them in the
- * design files. An example of some constants are provided to you
- * as a starting point
- *
- */
+// Shared RV32I widths, memory map, instruction encodings and simulation knobs.
 `ifndef CONSTANTS_SVH_
 `define CONSTANTS_SVH_
 
-parameter logic [31:0] ZERO = 32'd0;
+parameter int XLEN = 32;
+parameter logic [XLEN-1:0] ZERO = 32'd0;
 
 // Memory latencies in clock cycles (milestone feedback: fetch in 1 cycle, and a
 // pipelined data memory that takes 50 cycles per access). Both must be at least 1.
@@ -21,14 +17,22 @@ parameter logic [31:0] ZERO = 32'd0;
 parameter int FETCH_LATENCY = `FETCH_LAT;   // cycles from a new PC to its instruction
 parameter int DATA_LATENCY  = `DATA_LAT;    // cycles from a data request to its result
 
-// Memory map
-parameter logic [31:0] MEM_BASE_ADDR     = 32'h0100_0000;  // address of the first byte of memory
-parameter logic [31:0] STACK_TOP_ADDR    = 32'h0110_0000;  // sp reset value: base + 1 MiB (MEM_DEPTH)
-parameter logic [31:0] INSN_OUT_OF_RANGE = 32'hDEAD_BEEF;  // word returned for a fetch outside memory
+// Unified RAM size in bytes. Synthesis uses a small flop array for the area sweep.
+`ifndef MEM_DEPTH
+  `define MEM_DEPTH 1048576
+`endif
+`ifdef SYNTHESIS
+parameter int RAM_BYTES = 1024;
+`else
+parameter int RAM_BYTES = `MEM_DEPTH;
+`endif
+parameter logic [XLEN-1:0] MEM_BASE_ADDR     = 32'h0100_0000;  // address of the first byte of memory
+parameter logic [XLEN-1:0] STACK_TOP_ADDR    = MEM_BASE_ADDR + RAM_BYTES;  // stack grows down from just past RAM
+parameter logic [XLEN-1:0] INSN_OUT_OF_RANGE = 32'hDEAD_BEEF;  // word returned for a fetch outside memory
 
 // Instruction stream
-parameter logic [31:0] INSN_BYTES       = 32'd4;           // PC step: every RV32I instruction is 4 bytes
-parameter logic [31:0] JALR_TARGET_MASK = 32'hFFFF_FFFE;   // JALR clears bit 0 of its target
+parameter logic [XLEN-1:0] INSN_BYTES       = 32'd4;           // PC step: every RV32I instruction is 4 bytes
+parameter logic [XLEN-1:0] JALR_TARGET_MASK = 32'hFFFF_FFFE;   // JALR clears bit 0 of its target
 
 // Register file
 parameter int         NUM_REGS  = 32;                  // x0-x31
@@ -45,22 +49,15 @@ parameter int WBSEL_W  = 2;   // WBSel control (lecture 6), see the WB_* codes
 
 // Store buffer (SB, lec13 slide 65): number of entries. Must be a power of two of
 // at least 2 so the head and tail pointers wrap on their own.
-parameter int SB_DEPTH = 8;
+`ifndef SB_DEPTH_OVERRIDE
+  `define SB_DEPTH_OVERRIDE 8
+`endif
+parameter int SB_DEPTH = `SB_DEPTH_OVERRIDE;
 
-//==================== Stage 4 additions: one section per owner ====================
-// Add new constants only inside your own section, so the three branches merge
-// without conflicts. Existing constants keep their owners: everything above
-// SB_DEPTH (Zain), SB_DEPTH (Daksh), and the defines below this block (Prabhpreet).
-
-//---------- Memory (owner: Zain) ----------//
-
-//---------- Store buffer (owner: Daksh) ----------//
 `ifndef SB_MERGE_EN
   `define SB_MERGE_EN 1'b1
 `endif
 parameter bit SB_MERGE = `SB_MERGE_EN;  // 1 = merge stores to the same unsent word
-
-//---------- Control path (owner: Prabhpreet) ----------//
 
 
 // NOP

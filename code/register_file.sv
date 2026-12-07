@@ -26,7 +26,7 @@
 `include "constants.svh"
 
 module register_file #(
-    parameter int DWIDTH = 32   // data width
+    parameter int DWIDTH = XLEN   // data width
 )(
     input  logic                 clk,         // clock
     input  logic                 rst,         // asynchronous active-high reset

@@ -10,7 +10,7 @@ module tb_execute;
     logic [AWIDTH-1:0] pc;
     logic [DWIDTH-1:0] rs1, rs2, imm, result;
     logic [2:0] funct3;
-    logic [6:0] funct7, opcode;
+    logic [6:0] opcode;
     logic [3:0] alusel;
     logic brtaken;
 
@@ -25,7 +25,6 @@ module tb_execute;
         .rs1_i(rs1),
         .rs2_i(rs2),
         .funct3_i(funct3),
-        .funct7_i(funct7),
         .opcode_i(opcode),
         .imm_i(imm),
         .alusel_i(alusel),
@@ -73,7 +72,6 @@ module tb_execute;
         rs2 = 32'd5;
         imm = 32'd4;
         funct3 = 3'b000;
-        funct7 = 7'b0000000;
         opcode = `R_TYPE;
 
         // ADD and SUB.
@@ -219,6 +217,18 @@ module tb_execute;
 
         funct3 = `F3_BGEU;
         check_branch("BGEU not taken", 1'b0);
+
+        rs1 = 32'h80000000;
+        rs2 = 32'h7FFFFFFF;
+        funct3 = `F3_BLT;  check_branch("BLT signed min vs max", 1);
+        funct3 = `F3_BGE;  check_branch("BGE signed min vs max", 0);
+        funct3 = `F3_BLTU; check_branch("BLTU high unsigned half", 0);
+        funct3 = `F3_BGEU; check_branch("BGEU high unsigned half", 1);
+        rs2 = rs1;
+        funct3 = `F3_BLT;  check_branch("BLT equality", 0);
+        funct3 = `F3_BGE;  check_branch("BGE equality", 1);
+        funct3 = `F3_BLTU; check_branch("BLTU equality", 0);
+        funct3 = `F3_BGEU; check_branch("BGEU equality", 1);
 
         // Branches must not be taken for non-branch instructions.
         opcode = `R_TYPE;

@@ -215,10 +215,10 @@ module tb_stall_flush;
         c_is_fence_i = 1;
         check_outputs(1,0,0,0,0,0,0,0,0);
 
-        // 15. Branch redirect overrides wrong-path FENCE.
+        // 15. With a sent store still outstanding, an older branch squashes FENCE.
         clear_inputs();
         c_is_fence_i = 1;
-        d_x_memwren_i = 1;
+        m_sb_empty_i = 0;
         d_x_brtaken_i = 1;
         check_outputs(1,0,1,0,0,1,0,0,0);
 
@@ -239,24 +239,24 @@ module tb_stall_flush;
         d_x_regwren_i = 1;
         check_outputs(0,1,0,0,1,0,1,0,1);
 
-        // 18. Redirect overrides a simultaneous RAW hazard.
+        // 18. JAL writes a link register and redirects over a consumer.
         clear_inputs();
         id_rs1_i = 5'd9;
         id_rs1_valid_i = 1;
         d_x_rd_i = 5'd9;
         d_x_regwren_i = 1;
-        d_x_brtaken_i = 1;
+        d_x_is_jump_i = 1;
         check_outputs(1,0,1,0,0,1,0,0,0);
 
-        // 19. FENCE and RAW hazard together.
+        // 19. An older X/M store holds the redirect until the memory port is ready.
         clear_inputs();
         c_is_fence_i = 1;
-        m_sb_empty_i = 0;
-        id_rs1_i = 5'd6;
-        id_rs1_valid_i = 1;
-        d_x_rd_i = 5'd6;
-        d_x_regwren_i = 1;
-        check_outputs(0,1,0,0,0,1,0,0,0);
+        d_x_is_jump_i = 1;
+        x_m_memwren_i = 1;
+        m_data_ready_i = 0;
+        check_outputs(0,1,0,0,1,0,1,0,1);
+        m_data_ready_i = 1;
+        check_outputs(1,0,1,0,0,1,0,0,0);
 
         // 20. Fetch wait and redirect together.
         clear_inputs();

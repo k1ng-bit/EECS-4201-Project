@@ -13,17 +13,16 @@
 `include "constants.svh"
 
 module alu #(
-    parameter int DWIDTH = 32,   // data path width in bits
-    parameter int AWIDTH = 32    // instruction address width in bits
+    parameter int DWIDTH = XLEN,   // data path width in bits
+    parameter int AWIDTH = XLEN    // instruction address width in bits
 )(
     input  logic [AWIDTH-1:0] pc_i,      // PC of the instruction in EX
     input  logic [DWIDTH-1:0] rs1_i,     // source operand 1 (ASel input)
     input  logic [DWIDTH-1:0] rs2_i,     // source operand 2 (BSel input)
-    input  logic [2:0]        funct3_i,  // funct3 field for branch condition
-    input  logic [6:0]        funct7_i,  // funct7 field (reserved for extensions)
-    input  logic [6:0]        opcode_i,  // opcode field for address/branch selection
+    input  logic [FUNCT3_W-1:0]        funct3_i,  // funct3 field for branch condition
+    input  logic [OPCODE_W-1:0]        opcode_i,  // opcode field for address/branch selection
     input  logic [DWIDTH-1:0] imm_i,     // sign-extended immediate from igen
-    input  logic [3:0]        alusel_i,  // Lecture-6 ALUSel operation code
+    input  logic [ALUSEL_W-1:0]        alusel_i,  // Lecture-6 ALUSel operation code
     output logic [DWIDTH-1:0] res_o,     // ALU result or branch/jump target
     output logic              brtaken_o  // 1 when a B-type branch is taken
 );
@@ -41,8 +40,8 @@ module alu #(
     );
 
     function automatic logic branch_taken(
-        input logic [6:0] opcode,
-        input logic [2:0] funct3,
+        input logic [OPCODE_W-1:0] opcode,
+        input logic [FUNCT3_W-1:0] funct3,
         input logic equal,
         input logic less
     );
@@ -64,7 +63,7 @@ module alu #(
 
     function automatic logic [DWIDTH-1:0] alu_result(
         input logic [3:0] sel,
-        input logic [6:0] opcode,
+        input logic [OPCODE_W-1:0] opcode,
         input logic [AWIDTH-1:0] pc,
         input logic [DWIDTH-1:0] a,
         input logic [DWIDTH-1:0] b,

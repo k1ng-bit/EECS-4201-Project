@@ -56,8 +56,8 @@
 `include "constants.svh"
 
 module memory #(
-    parameter int AWIDTH = 32,                               // address width
-    parameter int DWIDTH = 32,                               // data width
+    parameter int AWIDTH = XLEN,                               // address width
+    parameter int DWIDTH = XLEN,                               // data width
     parameter int OWIDTH = 2,                                // width of the byte offset in a word
     parameter logic [AWIDTH-1:0] BASE_ADDR = MEM_BASE_ADDR,  // address of the first byte of memory
     parameter int SB_ENTRIES = SB_DEPTH,                     // number of store buffer entries
@@ -69,7 +69,7 @@ module memory #(
     input  logic [AWIDTH-1:0] pc_i,           // instruction address
     input  logic [AWIDTH-1:0] addr_i,         // data address
     input  logic [DWIDTH-1:0] data_i,         // data to write to memory
-    input  logic [2:0]        funct3_i,       // access size and sign
+    input  logic [FUNCT3_W-1:0]        funct3_i,       // access size and sign
     input  logic              memren_i,       // the instruction in MEM is a load
     input  logic              memwren_i,      // the instruction in MEM is a store
     input  logic              insnen_i,       // instruction read enable
@@ -87,6 +87,9 @@ module memory #(
     logic [AWIDTH-1:0] mem_address;       // word-aligned, base-relative address of the MEM access
     logic [DWIDTH-1:0] store_value;       // store data placed on its byte lanes
     logic [BYTES-1:0]  store_be;          // byte enables of the store in MEM
+    logic              access_ok;         // in bounds and naturally aligned for this size
+    logic              load_access;       // allowed to search the SB or request a read
+    logic              store_access;      // allowed to allocate or write
     // Load path
     logic [OWIDTH-1:0] mem_offset;        // byte offset of the access within its word
     logic [BYTES-1:0]  load_be;           // bytes of the word the load in MEM reads
@@ -118,7 +121,7 @@ module memory #(
     logic              mem_idle;          // no request is in the memory pipeline (drain check)
 
     // Bytes a load reads: one, two or four, starting at the byte offset.
-    function automatic logic [BYTES-1:0] load_byte_enables(input logic [2:0] funct3,
+    function automatic logic [BYTES-1:0] load_byte_enables(input logic [FUNCT3_W-1:0] funct3,
                                                            input logic [OWIDTH-1:0] offset);
         case (funct3)
             `F3_LB, `F3_LBU: return BYTES'({1{1'b1}}) << offset;   // one byte
@@ -126,6 +129,16 @@ module memory #(
             default:         return {BYTES{1'b1}} << offset;       // whole word
         endcase
     endfunction
+
+    // This core has no exception handler. An unmapped or misaligned load reads
+    // zero and a store has no effect, even when the same tag is present in the SB.
+    // The aligned word address is unsigned and base-relative, so underflow is out of range.
+    assign access_ok = (mem_address < AWIDTH'(RAM_BYTES)) &&
+                       ((funct3_i[1:0] == 2'b00) ||
+                        ((funct3_i[1:0] == 2'b01) && !mem_offset[0]) ||
+                        ((funct3_i == `F3_LW) && (mem_offset == '0)));
+    assign load_access  = memren_i && access_ok;
+    assign store_access = memwren_i && access_ok;
 
     memory_controller #(
         .AWIDTH(AWIDTH),
@@ -138,8 +151,8 @@ module memory #(
         .data_i(data_i),
         .mem_data_i(load_word),
         .funct3_i(funct3_i),
-        .memren_i(memren_i),
-        .memwren_i(memwren_i),
+        .memren_i(load_access),
+        .memwren_i(store_access),
         .waddr_o(mem_address),
         .wdata_o(store_value),
         .rdata_o(data_o),
@@ -161,11 +174,11 @@ module memory #(
     ) sb (
         .clk(clk),
         .rst(rst),
-        .st_valid_i(memwren_i),
+        .st_valid_i(store_access),
         .st_address_i(mem_address),
         .st_value_i(store_value),
         .st_be_i(store_be),
-        .ld_valid_i(memren_i),
+        .ld_valid_i(load_access),
         .ld_address_i(mem_address),
         .ld_be_i(load_be),
         .ld_forward_o(sb_forward),
@@ -182,7 +195,7 @@ module memory #(
     );
 
     assign sb_write_done = dmem_wdone;              // memory finishes writes in the order sent
-    assign store_done    = memwren_i && !sb_full;   // a store is finished once the SB takes it
+    assign store_done    = store_access && !sb_full;   // a store is finished once the SB takes it
 `else
     //---------- Baseline without an SB: each store waits for its own write ----------//
     logic store_sent;   // the store in MEM has sent its write and waits for it to finish
@@ -197,17 +210,17 @@ module memory #(
     assign sb_partial      = 1'b0;
     assign sb_value        = '0;
     assign sb_full         = 1'b0;
-    assign sb_send_valid   = memwren_i && !store_sent;
+    assign sb_send_valid   = store_access && !store_sent;
     assign sb_send_address = mem_address;
     assign sb_send_value   = store_value;
     assign sb_send_be      = store_be;
     assign sb_write_done   = dmem_wdone;
-    assign store_done      = memwren_i && store_sent && dmem_wdone;
+    assign store_done      = store_access && store_sent && dmem_wdone;
     assign sb_empty_o      = 1'b1;
 `endif
 
     //---------- Data port: one request per cycle, a load's read first ----------//
-    assign load_needs_read  = memren_i && !sb_forward && !sb_partial && !load_read_sent;
+    assign load_needs_read  = load_access && !sb_forward && !sb_partial && !load_read_sent;
     assign port_load        = load_needs_read;
     assign port_store       = sb_send_valid && !port_load;
     assign dmem_req_valid   = port_load || port_store;
@@ -223,8 +236,8 @@ module memory #(
     end
 
     //---------- MEM completion for the hazard unit ----------//
-    assign data_ready_o = store_done
-                       || (memren_i && (sb_forward || (load_read_sent && dmem_rvalid)));
+    assign data_ready_o = ((memren_i || memwren_i) && !access_ok) || store_done
+                       || (load_access && (sb_forward || (load_read_sent && dmem_rvalid)));
 
     main_memory #(
         .AWIDTH(AWIDTH),

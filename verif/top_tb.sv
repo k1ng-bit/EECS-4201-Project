@@ -30,70 +30,16 @@ module top_tb;
       .reset(rst)
    );
 
-   reg is_program = 0;   // the program's final return (ret) has been fetched
+   localparam bit ALLOW_MAIN_RETURN = 1;
+   `include "program_completion.svh"
+   `include "fence_checks.svh"
 
-   logic [DWIDTH-1:0] first_test_register, second_test_register;
+   int drain_cycles = 0;
 
-   assign first_test_register  = hut.register_file1.x[1];
-   assign second_test_register = hut.register_file1.x[15];
-
-   //---------- Program end and the drain ----------//
-   // The program ends when an ecall reaches WB (result in x1), or at main's final
-   // return (result in x15). An ecall counts only once it reaches WB: one fetched
-   // after a taken branch is on the wrong path and is squashed. From the end on the
-   // fetched instruction is held at a NOP, so nothing after the end runs. After
-   // PIPELINE_CYCLES the result register is checked. Then the bench waits until every
-   // store has been written to memory (milestone feedback: drain the SB after the
-   // program ends), so the total cycles include the drain.
-   localparam int PIPELINE_CYCLES = 5;              // cycles for the last instructions to reach WB
-   localparam logic [31:0] ECALL = 32'h00000073;    // ecall
-   localparam logic [31:0] RET   = 32'h00008067;    // jalr x0, 0(x1)
-
-   logic end_seen     = 0;   // the program has ended
-   logic end_by_ecall = 0;   // 1 = it ended at an ecall, 0 = at the final return
-   int   end_delay    = 0;   // cycles left before the result register is checked
-   logic checked      = 0;   // the result register has been checked
-   logic passed       = 0;   // the result register said "pass"
-   int   drain_cycles = 0;   // cycles spent waiting for stores after the check
-   logic drained;            // every store is in memory and no request is in flight
-   logic ecall_fetched = 0;  // an ecall has been fetched (perhaps on a wrong path)
-   logic [31:0] ecall_pc;    // PC of the most recently fetched ecall
-
-   assign drained = hut.m_sb_empty && hut.memory1.mem_idle;
-
-   always_ff @(negedge clk) begin : ecall_watch
-      if (hut.f_insn_ready && hut.f_insn == ECALL) begin
-         ecall_fetched <= 1;
-         ecall_pc      <= hut.f_pc;
-      end
-   end
-
-   always_ff @(negedge clk) begin : program_end
-      if (hut.f_insn == RET) is_program <= 1;
-      if (!end_seen && ecall_fetched && hut.wb_wb1.pc_i == ecall_pc) begin
-         end_seen <= 1;  end_by_ecall <= 1;  end_delay <= PIPELINE_CYCLES;
-      end else if (!end_seen && is_program
-                   && (hut.register_file1.x[2] == 32'h01000000 + `MEM_DEPTH)) begin
-         end_seen <= 1;  end_by_ecall <= 0;  end_delay <= PIPELINE_CYCLES;
-      end else if (end_seen && !checked) begin
-         if (end_delay > 1) end_delay <= end_delay - 1;
-         else begin
-            checked <= 1;
-            passed  <= end_by_ecall ? (first_test_register == 1) : (second_test_register == 1);
-         end
-      end
-   end
-
-   // Holds the fetched instruction at a NOP once the program has ended.
-   initial begin
-      wait (end_seen);
-      force hut.f_insn = `NOP;
-   end
-
-   always_ff @(negedge clk) begin : program_drain
-      if (checked) begin
+   always @(negedge clk) begin : program_drain
+      if (!rst && retired_end != NO_END) begin
          if (drained) finish_run();
-         else         drain_cycles <= drain_cycles + 1;
+         else drain_cycles++;
       end
    end
 
@@ -107,8 +53,7 @@ module top_tb;
          rst <= 0;
       end
       if (counter >= `TIMEOUT) begin
-         $display("========== Simulation TIMEOUT!!! ==========");
-         $finish;
+         $fatal(1, "top_tb timed out");
       end
    end
 
@@ -118,19 +63,30 @@ module top_tb;
    logic [31:0] stored_word [int];   // word index -> value the program last wrote
    logic [3:0]  stored_be   [int];   // word index -> bytes the program wrote
 
+   // Decode architectural byte lanes from the raw X/M operation, independently
+   // of the formatter, SB forwarding and data-port payload.
    always @(posedge clk) begin : record_stores
-      if (!rst && !end_seen && hut.x_m_memwren && hut.m_data_ready)
-         record_store(int'(hut.memory1.mem_address >> 2), hut.memory1.store_value,
-                      hut.memory1.store_be);
+      if (!rst && hut.x_m_memwren && hut.m_data_ready) begin
+         int bytes, w, lane;
+         logic [31:0] addr;
+         addr = hut.x_m_alu_res;
+         bytes = hut.x_m_funct3 <= 2 ? (1 << hut.x_m_funct3) : 0;
+         if (bytes > 0 && addr >= MEM_BASE_ADDR &&
+             (addr - MEM_BASE_ADDR) <= ($size(hut.memory1.ram.main_memory)*4 - bytes) &&
+             (addr & (bytes-1)) == 0) begin
+            w = int'((addr - MEM_BASE_ADDR) >> 2);
+            lane = int'(addr[1:0]);
+            if (stored_be.exists(w) == 0) begin
+               stored_be[w] = '0;
+               stored_word[w] = '0;
+            end
+            for (int b = 0; b < bytes; b++) begin
+               stored_word[w][8*(lane+b) +: 8] = hut.x_m_rs2data[8*b +: 8];
+               stored_be[w][lane+b] = 1;
+            end
+         end
+      end
    end
-
-   task automatic record_store(input int w, input logic [31:0] value, input logic [3:0] be);
-      logic [31:0] v = (stored_word.exists(w) != 0) ? stored_word[w] : '0;
-      for (int b = 0; b < 4; b++)
-         if (be[b]) v[b*8 +: 8] = value[b*8 +: 8];
-      stored_word[w] = v;
-      stored_be[w]   = ((stored_be.exists(w) != 0) ? stored_be[w] : 4'b0) | be;
-   endtask
 
    // Returns the number of recorded words whose bytes are not in memory.
    function automatic int check_memory();
@@ -138,7 +94,7 @@ module top_tb;
       foreach (stored_word[w]) begin
          logic [31:0] mask = {{8{stored_be[w][3]}}, {8{stored_be[w][2]}},
                               {8{stored_be[w][1]}}, {8{stored_be[w][0]}}};
-         if ((hut.memory1.ram.main_memory[w] & mask) != (stored_word[w] & mask)) begin
+         if ((hut.memory1.ram.main_memory[w] & mask) !== (stored_word[w] & mask)) begin
             bad++;
             if (bad <= 5)
                $display("Memory check: word %0d holds 0x%08h, expected 0x%08h (mask 0x%08h)",
@@ -152,14 +108,16 @@ module top_tb;
    // Reports the result after the drain and stops the simulation.
    task automatic finish_run();
       int bad = check_memory();
-      $display("========== Simulation Completed! ==========");
-      if (passed && bad == 0) begin
-         $display("Test Passed");
-         print_metrics();
-      end else begin
-         $display("Test Failed");
-      end
-      $display("========== Terminating Simulation after the drain ==========");
+      logic [31:0] signature = retired_end == ECALL_END ? hut.register_file1.x[1]
+                                                       : hut.register_file1.x[10];
+      check_fence_coverage();
+      if (signature !== 1 || bad != 0)
+         $fatal(1, "Program failed: %s = 0x%08h, wrong memory words = %0d",
+                retired_end == ECALL_END ? "x1" : "a0", signature, bad);
+      if (retired_end == ECALL_END) $display("Completion          : ECALL/x1");
+      else $display("Completion          : RET/a0");
+      $display("Test Passed");
+      print_metrics();
       $finish;
    endtask
 
@@ -168,17 +126,6 @@ module top_tb;
    int stalls = 0;
    int squashes = 0;
    real cpi = 0.0;
-
-   `ifdef HAS_STALL_SIGNAL
-      `define GET_STALL (hut.stall)
-   `else
-      `define GET_STALL (0)
-   `endif
-   `ifdef HAS_FLUSH_SIGNAL
-      `define GET_FLUSH (hut.flush)
-   `else
-      `define GET_FLUSH (0)
-   `endif
 
    //---------- Stall-cause counters for the store buffer (SB) measurements ----------//
    // Each counts cycles after reset, except the ones marked "events".
@@ -207,7 +154,7 @@ module top_tb;
       if (hut.x_m_memren && !hut.m_data_ready) load_stalls++;
       if (hut.memory1.dmem_wdone) mem_writes++;
 `ifndef NO_STORE_BUFFER
-      if (hut.x_m_memwren && hut.memory1.sb_full) sb_full_stalls++;
+      if (hut.memory1.store_access && hut.memory1.sb_full) sb_full_stalls++;
       if (hut.memory1.sb_partial) sb_partial_stalls++;
       if (hut.memory1.sb_forward) sb_forwards++;
       if (hut.memory1.sb.sb_merged) sb_merges++;
@@ -230,16 +177,16 @@ module top_tb;
    task automatic trace_sb_cycle();
       logic st_alloc, st_merge, st_full, ld_fwd, ld_part, sb_send, sb_done, fence_st, draining;
       logic active_evt, wait_only;
-      st_alloc   = hut.x_m_memwren && !hut.memory1.sb_full && !hut.memory1.sb.sb_merged;
+      st_alloc   = hut.memory1.sb.sb_allocate;
       st_merge   = hut.memory1.sb.sb_merged;
-      st_full    = hut.x_m_memwren && hut.memory1.sb_full;
+      st_full    = hut.memory1.store_access && hut.memory1.sb_full;
       ld_fwd     = hut.memory1.sb_forward;
       ld_part    = hut.memory1.sb_partial;
       sb_send    = hut.memory1.sb_send_accepted;
       sb_done    = hut.memory1.dmem_wdone;
-      fence_st   = hut.c_is_fence && !hut.m_sb_empty;
-      draining   = checked && !drained;
-      active_evt = st_alloc || st_merge || ld_fwd || sb_send || sb_done;
+      fence_st   = fence_should_wait && hut.f_d_stall && !hut.pc_en;
+      draining   = retired_end != NO_END && !drained;
+      active_evt = st_alloc || st_merge || ld_fwd || sb_send || sb_done || fence_advances;
       wait_only  = !active_evt && (st_full || ld_part || fence_st || draining);
 
       if (wait_only && sb_prev_wait) begin
@@ -269,7 +216,8 @@ module top_tb;
          if (ld_part)  $write(" PARTIAL_INTERLOCK(a=%06h)", hut.memory1.mem_address[23:0]);
          if (sb_send)  $write(" SEND_ACC(a=%06h)", hut.memory1.sb_send_address[23:0]);
          if (sb_done)  $write(" WRITE_DONE");
-         if (fence_st) $write(" FENCE_WAIT");
+         if (fence_st) $write(" FENCE_WAIT(id=%08h)", hut.f_d_pc);
+         if (fence_advances) $write(" FENCE_RELEASE(id=%08h)", hut.f_d_pc);
          if (draining) $write(" DRAIN");
          $display("");
       end
@@ -300,7 +248,6 @@ initial begin
       $dumpfile("top_tb.vcd");
       $dumpvars(0, top_tb);
 `endif
-      $system("date");
       wait (!rst);
       forever begin
          @(posedge clk);
@@ -312,7 +259,7 @@ initial begin
          else if (hut.stall) begin
             stalls++;
          end
-         if (!checked && hut.wb_wb1.pc_i != '0) begin   // the NOPs of the drain do not count
+         if (retired_end == NO_END && hut.m_w_pc != '0) begin   // the NOPs of the drain do not count
             insn_exe++;
          end
          count_stall_causes();
@@ -322,7 +269,7 @@ initial begin
    function automatic void print_metrics();
 
       // Calculate CPI after cycle sync
-      if ((total_cycles - stalls - squashes) > 0) begin
+      if (insn_exe > 0) begin
          cpi = real'(total_cycles) / real'(insn_exe);
       end else begin
          cpi = 0.0;

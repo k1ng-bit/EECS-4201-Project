@@ -9,8 +9,7 @@
  *     matching byte enables.
  *   - Loads: shifts the word down by the byte offset and sign- or zero-extends
  *     a byte or halfword (lb, lbu, lh, lhu, lw).
- *   Accesses are expected to be naturally aligned (an open question for the
- *   final meeting covers misaligned and out-of-range accesses).
+ *   memory validates range and natural alignment before enabling either access.
  *
  * Inputs:
  *   1) rst         - Reset: load data reads as zero
@@ -31,8 +30,8 @@
 `include "constants.svh"
 
 module memory_controller #(
-    parameter int AWIDTH = 32,                               // address width
-    parameter int DWIDTH = 32,                               // data width
+    parameter int AWIDTH = XLEN,                               // address width
+    parameter int DWIDTH = XLEN,                               // data width
     parameter int OWIDTH = 2,                                // width of the byte offset in a word
     parameter logic [AWIDTH-1:0] BASE_ADDR = MEM_BASE_ADDR   // address of the first byte of memory
 ) (
@@ -40,7 +39,7 @@ module memory_controller #(
     input  logic [AWIDTH-1:0]     addr_i,       // byte address of the access
     input  logic [DWIDTH-1:0]     data_i,       // store data
     input  logic [DWIDTH-1:0]     mem_data_i,   // word from memory or from the SB
-    input  logic [2:0]            funct3_i,     // access size and sign
+    input  logic [FUNCT3_W-1:0]            funct3_i,     // access size and sign
     input  logic                  memren_i,     // the access is a load
     input  logic                  memwren_i,    // the access is a store
     output logic [AWIDTH-1:0]     waddr_o,      // word-aligned, base-relative address
@@ -71,7 +70,8 @@ module memory_controller #(
             `F3_LBU : rdata_o = {{(DWIDTH-8){1'b0}},              shifted_data[7:0]};
             `F3_LH  : rdata_o = {{(DWIDTH-16){shifted_data[15]}}, shifted_data[15:0]};
             `F3_LHU : rdata_o = {{(DWIDTH-16){1'b0}},             shifted_data[15:0]};
-            default : rdata_o = shifted_data;
+            `F3_LW  : rdata_o = shifted_data;
+            default : rdata_o = '0;
         endcase
     end
 

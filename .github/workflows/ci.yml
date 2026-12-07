@@ -94,7 +94,8 @@ jobs:
           done
 
           if [ "$FOUND" -eq 0 ]; then
-            echo "No standalone unit testbenches (verif/tb_*.sv) found — skipping."
+            echo "No standalone benches found" >&2
+            exit 1
           fi
 
       # ── Store buffer unit bench with SVA assertions armed ──
@@ -112,53 +113,49 @@ jobs:
             exit 1
           fi
 
-      # ── Supplied sample benchmarks ──
-      - name: Run supplied benchmarks
+  programs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [buffered, baseline]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y verilator g++ make binutils-riscv64-unknown-elf gcc-riscv64-unknown-elf
+      - name: Lint core and run all committed program suites
         shell: bash
         run: |
           set -euo pipefail
-          rm -f verif/_results.txt
-
-          make -C verif run-all TEST_DIR=sample-bmarks 2>&1 | tee simulation_sample.log
-
-          echo ""
-          echo "======== Sample Benchmarks Results ========"
-          cat verif/_results.txt || true
-
-          if grep -q "FAIL" verif/_results.txt 2>/dev/null; then
-            echo "FAIL: One or more sample benchmarks failed!"
-            exit 1
-          fi
-
-          if ! grep -q "PASS" verif/_results.txt 2>/dev/null; then
-            echo "FAIL: No test results recorded — possible build or runtime error."
-            exit 1
-          fi
-
-      # ── Verilator warning/lint check ──
-      - name: Verilator lint check
+          defines=""
+          if [[ "${{ matrix.mode }}" == baseline ]]; then defines=NO_STORE_BUFFER; fi
+          verilator --lint-only --assert --top-module rv_core ${defines:+-D$defines} -Icode code/*.sv
+          make -C verif sim-all DEFINES="$defines" OBJ_ROOT="$RUNNER_TEMP/build"
+          echo "DEFINES=$defines" >> "$GITHUB_ENV"
+      - name: Exercise C ABI, ECALL, FENCE and runtime image loading
         shell: bash
         run: |
           set -euo pipefail
-          make -C verif compile-tb TEST_DIR=sample-bmarks TEST=test1 2>&1 | tee lint.log
-
-          if grep -Eq '%Warning|%Error' lint.log; then
-            echo ""
-            echo "======== Verilator Warnings/Errors Detected ========"
-            grep -E '%Warning|%Error' lint.log
-            echo ""
-            echo "FAIL: Fix all Verilator warnings before merging."
-            exit 1
+          config=t100000-v0${DEFINES:+-D$DEFINES}
+          top="$RUNNER_TEMP/build/top_tb/$config/Vtop_tb"
+          official="$RUNNER_TEMP/build/rv_official_tb/$config/Vrv_official_tb"
+          args=(--no-sb)
+          if [[ -z "$DEFINES" ]]; then
+            cp -r code "$RUNNER_TEMP/mutant"
+            python3 - "$RUNNER_TEMP/mutant/rv_core.sv" <<'PY'
+          from pathlib import Path
+          import sys
+          source = Path(sys.argv[1])
+          text = source.read_text()
+          port = ".c_is_fence_i(c_is_fence)"
+          assert text.count(port) == 1
+          source.write_text(text.replace(port, ".c_is_fence_i(1'b0)"))
+          PY
+            make -C verif compile-tb DESIGN_DIR="$RUNNER_TEMP/mutant" OBJ_DIR="$RUNNER_TEMP/mutant-obj"
+            args=(--mutant "$RUNNER_TEMP/mutant-obj/Vtop_tb")
           fi
-
-          echo "Lint check passed — no Verilator warnings."
-
-      # ── Paradox assertions & functional/listing tests ──
-      - name: Check pipeline assertion syntax
-        run: |
-          verilator --lint-only --assert -Wno-fatal \
-            --top-module paradoxtests_pipeline_checks \
-            verif/paradoxtests/paradoxtests_pipeline_checks.sv
-
-      - name: Run Paradox and pipeline listing tests
-        run: python3 verif/paradoxtests/run_tests.py run
+          python3 verif/test_program_contract.py "$top" "$official" "${args[@]}"
+          echo 'int main(void) { volatile int a[2] = {20, 22}; return a[0] + a[1] == 42; }' > "$RUNNER_TEMP/demo.c"
+          bash verif/build_competition.sh "$RUNNER_TEMP/demo.c" "$RUNNER_TEMP/demo.x"
+          "$top" "+MEM_PATH=$RUNNER_TEMP/demo.x" | tee "$RUNNER_TEMP/demo.log"
+          grep -Fxq 'Test Passed' "$RUNNER_TEMP/demo.log"

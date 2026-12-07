@@ -22,7 +22,7 @@
  *     S1  Seeded random aligned loads and stores against the reference.
  *
  * Prints PASS or FAIL per case, then "Test Passed" or "Test Failed".
- * TODO: misaligned accesses, once the final meeting settles their behavior.
+ * sb-invalid-access exercises alignment and range at the integrated memory input.
  */
 
 `timescale 1ns/1ps
@@ -72,7 +72,8 @@ module tb_memory_controller;
             `F3_LBU : return {24'b0, lo};
             `F3_LH  : return {{16{hi[7]}}, hi, lo};
             `F3_LHU : return {16'b0, hi, lo};
-            default : return w;
+            `F3_LW  : return w;
+            default : return '0;
         endcase
     endfunction
 
@@ -214,6 +215,12 @@ module tb_memory_controller;
             store(3'(f3), 32'hFFFF_FFFF, 0);
             check("no byte enables", be === 4'b0000);
         end
+        end_case();
+
+        begin_case("I4  reserved load widths return zero");
+        load(3'b011, '1, 0);
+        load(3'b110, '1, 0);
+        load(3'b111, '1, 0);
         end_case();
 
         //--- Non-trivial sequences ---

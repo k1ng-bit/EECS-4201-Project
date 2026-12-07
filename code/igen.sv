@@ -11,15 +11,15 @@
 `include "constants.svh"
 
 module igen #(
-    parameter int DWIDTH = 32    // immediate width in bits
+    parameter int DWIDTH = XLEN    // immediate width in bits
 )(
-    input  logic [6:0]        opcode_i,  // instruction opcode (selects format)
+    input  logic [OPCODE_W-1:0]        opcode_i,  // instruction opcode (selects format)
     input  logic [DWIDTH-1:0] insn_i,    // full 32-bit instruction word
     output logic [DWIDTH-1:0] imm_o      // sign-extended immediate output
 );
 
     function automatic logic [DWIDTH-1:0] decode_imm(
-        input logic [6:0] opcode,
+        input logic [OPCODE_W-1:0] opcode,
         input logic [DWIDTH-1:0] insn
     );
         begin

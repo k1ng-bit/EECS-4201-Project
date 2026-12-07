@@ -16,7 +16,9 @@
 | daksh (Stage 4) | Store Buffer (Send/Done & Tag Matching), CI & Docs | stage4-store-buffer | `store_buffer.sv` 3-pointer send/done lifecycle & tag-matching merge (`SB_MERGE`), upgraded `tb_store_buffer.sv` (depths 2–16 × merge 0/1 + `--assert`), CI process-length & spell-check gates, `docs/store_buffer.md` drain documentation, `GIT_HISTORY.md` |
 | prabhpreet (Stage 4) | Control Path, FENCE Stall, Unit Benches & Test Infra | stage4-control | `stall_flush_logic.sv` FENCE ordering stall & F/D port naming, control-path rubric cleanup (`control.sv`, `decode.sv`, `igen.sv`, `execute.sv`, `branch_control.sv`), `tb_control.sv`, `tb_decode_igen.sv`, `tb_execute.sv`, `tb_stall_flush.sv`, `fence-bmarks`, `Makefile` (`TIMEOUT`/`TRACE`/`DEFINES`), 13 pipeline listing checkers |
 
-## Branch Architecture and Merge Flow
+The Stage 4 rows describe the original division of responsibility. Daksh implemented tag-matching merge in `4c8991b`. Prabhpreet implemented control, hazard logic and directed FENCE coverage. Zain integrated the memory pipeline and measurements and also authored `187de31` (SB bench, CI and documentation) and `d1e724c` (listing checkers, FENCE build and integration).
+
+## Stage 2 branch architecture and merge flow
 The project followed an integration strategy where individual work was reviewed and tested on a staging branch or dedicated feature branch before reaching production.
 
 1. Feature branches:
@@ -40,23 +42,16 @@ The project followed an integration strategy where individual work was reviewed 
 | #3 | Full Core Integration | test-main | main | Merged | Integrated 5-stage pipelined processor combining datapath, hazard unit, and test suite. |
 | Commit 6659a4b | Stage 2 Synthesis and Timing Flow | feat/stage2-synthesis | main | Merged | SkyWater 130nm Yosys synthesis, OpenSTA timing constraints, main_memory synthesis adaptation, and verification suite harmonization to paradoxtests. |
 | #4 | Stage 4 milestone: store buffer with forwarding & setup | stage-4-milestone | main | Merged | Initial 8-entry store buffer with forwarding, unit benches, stall-cause counters, and Stage 4 interface setup. |
-| #8 | Stage 4 memory: pipelined data port, fetch in 1 cycle, drain & results | stage4-memory | main | Open (Ready) | Pipelined 50-cycle data memory, 1-cycle fetch, `NO_STORE_BUFFER` baseline, `tb_main_memory`, `tb_memory_controller`, post-program drain, and `docs/results.md`. |
-| #9 | Stage 4 control: FENCE stall, rubric cleanup, unit benches & infra | stage4-control | main | Open (Ready) | FENCE ordering stall, F/D-style hazard ports, control-path ≤10-line cleanup, `tb_control`/`tb_decode_igen`/`tb_execute`/`tb_stall_flush`, `fence-order`, `Makefile` upgrades, and 13 listing checkers. |
-| #10 | Stage 4 store buffer: send pointer, tag matching, CI & docs | stage4-store-buffer | main | Open (Ready) | 3-pointer send/done lifecycle, tag-matching merge (`SB_MERGE`), upgraded `tb_store_buffer` (depths 2–16 × merge 0/1), CI ≤10-line + spellcheck + `--assert` gates, and `docs/store_buffer.md`. |
+| #8 | Stage 4 memory: pipelined data port, fetch in 1 cycle, drain & results | stage4-memory | main | Merged | Pipelined 50-cycle data memory, 1-cycle fetch, `NO_STORE_BUFFER` baseline, `tb_main_memory`, `tb_memory_controller`, post-program drain, and `docs/results.md`. |
+| #9 | Stage 4 control: FENCE stall, rubric cleanup, unit benches & infra | stage4-control | main | Merged | FENCE ordering stall, F/D-style hazard ports, control-path ≤10-line cleanup, `tb_control`/`tb_decode_igen`/`tb_execute`/`tb_stall_flush`, `fence-order`, `Makefile` upgrades, and 13 listing checkers. |
+| #10 | Stage 4 store buffer: send pointer, tag matching, CI & docs | stage4-store-buffer | main | Merged | 3-pointer send/done lifecycle, tag-matching merge (`SB_MERGE`), upgraded `tb_store_buffer` (depths 2–16 × merge 0/1), CI ≤10-line + spellcheck + `--assert` gates, and `docs/store_buffer.md`. |
+
+Stage 4 reached main in order through [#8](https://github.com/k1ng-bit/EECS-4201-Project/pull/8) (`58de4a5`), [#9](https://github.com/k1ng-bit/EECS-4201-Project/pull/9) (`f2c1752`) and [#10](https://github.com/k1ng-bit/EECS-4201-Project/pull/10) (`8ad1936`). GitHub records eszain as the opener and merger of all three. #8 requested review. At the audit, all three had zero submitted reviews. Direct commits `8631732`, `34b1667`, `f858aea` and `2db5b3e` followed #10. [CI at the audited main commit](https://github.com/k1ng-bit/EECS-4201-Project/actions/runs/47225172380)
 
 ## Automated CI Verification
-GitHub Actions runs on every push and pull request to validate hardware correctness.
+The workflow runs on pushes and pull requests. It checks RTL process length and spelling, runs eight standalone benches, and reruns the SB bench with protocol assertions enabled on legal inputs. The program matrix lints the core and runs the official instructions, sample, SB, FENCE and Paradox/listing suites in both configurations. Directed checks exercise completion, ordering and a disconnected FENCE signal. The ten instructor-supplied competition images run locally. [Workflow](.github/workflows/ci.yml)
 
-- Workflow file: .github/workflows/ci.yml
-- Environment: Ubuntu 24.04 with Verilator and Make
-- Automated checks executed:
-  1. Standalone unit testbenches (make tb-tb_stall_flush): 8/8 tests pass.
-  2. Official sample benchmarks (make run-all TEST_DIR=sample-bmarks): test1 and test2 pass.
-  3. Verilator lint check: compile-tb with zero warnings and zero errors.
-  4. SVA assertion syntax check: verif/paradoxtests/paradoxtests_pipeline_checks.sv validated with --assert.
-  5. Pipeline hazard functional suite: verif/paradoxtests/run_tests.py runs load_use, raw_distance, branch_delay, jalr_flush, and x0_hazard.
-
-## Visual Commit Graph
+## Stage 2 commit graph at 6659a4b
 ```text
 *   6659a4b (HEAD -> main, origin/main, origin/HEAD) Merge branch 'feat/stage2-synthesis' into main
 |\  

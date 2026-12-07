@@ -15,13 +15,10 @@
 
 `include "constants.svh"
 
-module control #(
-    parameter int DWIDTH = 32   // instruction width in bits
-)(
-    input  logic [DWIDTH-1:0] insn_i,      // full 32-bit instruction word
-    input  logic [6:0]        opcode_i,    // opcode field insn[6:0]
-    input  logic [6:0]        funct7_i,    // funct7 field insn[31:25]
-    input  logic [2:0]        funct3_i,    // funct3 field insn[14:12]
+module control (
+    input  logic [OPCODE_W-1:0]        opcode_i,    // opcode field insn[6:0]
+    input  logic [FUNCT7_W-1:0]        funct7_i,    // funct7 field insn[31:25]
+    input  logic [FUNCT3_W-1:0]        funct3_i,    // funct3 field insn[14:12]
 
     output logic              pcsel_o,     // Lecture-6 PCSel: 1 for JAL/JALR redirect
     output logic              immsel_o,    // Lecture-6 ImmSel: 1 when ALU uses immediate
@@ -30,15 +27,15 @@ module control #(
     output logic              rs2sel_o,    // 1 when instruction reads rs2 (for hazard check)
     output logic              memren_o,    // Lecture-6 MemRW (read): 1 for loads
     output logic              memwren_o,   // Lecture-6 MemRW (write): 1 for stores
-    output logic [1:0]        wbsel_o,     // Lecture-6 WBSel: 00=ALU, 01=MEM, 10=PC+4, 11=IMM
-    output logic [3:0]        alusel_o,    // Lecture-6 ALUSel operation code
+    output logic [WBSEL_W-1:0]        wbsel_o,     // Lecture-6 WBSel: 00=ALU, 01=MEM, 10=PC+4, 11=IMM
+    output logic [ALUSEL_W-1:0]        alusel_o,    // Lecture-6 ALUSel operation code
     output logic              is_fence_o   // 1 for RV32I FENCE (triggers SB drain stall)
 );
 
     // Decode R-type register-register ALU instructions.
     function automatic logic [3:0] decode_r_alu(
-        input logic [2:0] funct3,
-        input logic [6:0] funct7
+        input logic [FUNCT3_W-1:0] funct3,
+        input logic [FUNCT7_W-1:0] funct7
     );
         begin
             case (funct3)
@@ -86,8 +83,8 @@ module control #(
 
     // Decode I-type immediate ALU instructions.
     function automatic logic [3:0] decode_i_alu(
-        input logic [2:0] funct3,
-        input logic [6:0] funct7
+        input logic [FUNCT3_W-1:0] funct3,
+        input logic [FUNCT7_W-1:0] funct7
     );
         begin
             case (funct3)
@@ -116,9 +113,9 @@ module control #(
 
     // Select the ALU operation for each instruction class.
     function automatic logic [3:0] decode_alu(
-        input logic [6:0] opcode,
-        input logic [2:0] funct3,
-        input logic [6:0] funct7
+        input logic [OPCODE_W-1:0] opcode,
+        input logic [FUNCT3_W-1:0] funct3,
+        input logic [FUNCT7_W-1:0] funct7
     );
         begin
             case (opcode)
@@ -145,7 +142,7 @@ module control #(
     assign regwren_o =
         (opcode_i == `R_TYPE)      ||
         (opcode_i == `I_TYPE)      ||
-        (opcode_i == `I_TYPE_L)    ||
+        memren_o                   ||
         (opcode_i == `I_TYPE_JALR) ||
         (opcode_i == `J_TYPE)      ||
         (opcode_i == `U_TYPE_LUI)  ||
@@ -166,8 +163,10 @@ module control #(
         (opcode_i == `B_TYPE);
 
     // Memory and immediate controls.
-    assign memren_o  = (opcode_i == `I_TYPE_L);
-    assign memwren_o = (opcode_i == `S_TYPE);
+    // Reserved RV32I memory widths have no memory or register side effects.
+    assign memren_o  = (opcode_i == `I_TYPE_L) &&
+                       (funct3_i inside {`F3_LB, `F3_LH, `F3_LW, `F3_LBU, `F3_LHU});
+    assign memwren_o = (opcode_i == `S_TYPE) && (funct3_i inside {`F3_SB, `F3_SH, `F3_SW});
     assign immsel_o  = (opcode_i != `R_TYPE);
 
     // PC selection: jumps redirect the PC.

@@ -10,9 +10,6 @@
 
 module tb_control;
 
-    localparam int DWIDTH = 32;
-
-    logic [DWIDTH-1:0] insn;
     logic [6:0] opcode, funct7;
     logic [2:0] funct3;
 
@@ -25,8 +22,7 @@ module tb_control;
     int errors;
     int checks;
 
-    control #(.DWIDTH(DWIDTH)) dut (
-        .insn_i(insn),
+    control dut (
         .opcode_i(opcode),
         .funct7_i(funct7),
         .funct3_i(funct3),
@@ -130,10 +126,14 @@ module tb_control;
 
             exp_immsel = (opcode != `R_TYPE);
 
+            // The RV32I memory-width table, including its reserved encodings.
+            exp_memren  = (opcode == `I_TYPE_L) && (funct3 < 3 || funct3 == 4 || funct3 == 5);
+            exp_memwren = (opcode == `S_TYPE) && (funct3 < 3);
+
             exp_regwren =
                 (opcode == `R_TYPE)      ||
                 (opcode == `I_TYPE)      ||
-                (opcode == `I_TYPE_L)    ||
+                exp_memren               ||
                 (opcode == `I_TYPE_JALR) ||
                 (opcode == `J_TYPE)      ||
                 (opcode == `U_TYPE_LUI)  ||
@@ -151,9 +151,6 @@ module tb_control;
                 (opcode == `R_TYPE) ||
                 (opcode == `S_TYPE) ||
                 (opcode == `B_TYPE);
-
-            exp_memren  = (opcode == `I_TYPE_L);
-            exp_memwren = (opcode == `S_TYPE);
 
             exp_fence = (opcode == `MISC_MEM) &&
                         (funct3 == `F3_FENCE);
@@ -231,7 +228,6 @@ module tb_control;
     initial begin
         errors = 0;
         checks = 0;
-        insn = '0;
 
         $display("Starting comprehensive control tests...");
 

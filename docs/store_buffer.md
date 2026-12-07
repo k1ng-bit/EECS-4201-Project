@@ -73,9 +73,17 @@ empty_o     :  1    0    0    0    0        0    0    0    1 (drained)
 - **t4–t50 (In flight):** All 3 stores travel through the 50-stage memory pipeline. Loads to those words still forward from the SB; `empty_o` remains 0 so FENCE and end-of-program drain wait.
 - **t51–t53 (Done / Drain):** `write_done_i` pulses in order for `S0`, `S1`, `S2`, advancing `sb_head` and freeing each entry. At t53, `sb_count == 0` and `empty_o == 1` — the SB is drained.
 
-*(Note: After `stage4-memory` and `stage4-store-buffer` are both merged into `main`, capture the live VCD waveform screenshot of `sb-burst` draining on the pipelined memory for the final meeting.)*
+A measured post-program drain is available with `sb-drain`. The `SB_TRACE` dump records the final write completion before the check ends. The diagram above illustrates a three-store burst with pre-edge and post-edge values.
 
 ## Verification
 
 - `verif/tb_store_buffer.sv` tests depths 2, 4, 8, and 16 with both `MERGE = 0` and `MERGE = 1` (8 configurations) across trivial, corner, invalid, and seeded random sequences (1–50 cycle in-order latency queue + golden memory comparison).
 - CI runs `tb_store_buffer` both normally and with `--assert -DSB_SKIP_ILLEGAL` to verify all SVA protocol assertions (`a_count_in_range`, `a_accepted_needs_offer`, `a_done_needs_inflight`, `a_inflight_in_range`, `a_one_access`, `a_store_be`, `a_load_be`, `a_one_result`, `a_merge_or_allocate`).
+
+## Measured demo phases
+
+- fence-phases holds its first FENCE from cycle 9 through the write completion at cycle 61 and releases at cycle 62. The next FENCE releases at cycle 63. The second wait ends with write completion at cycle 172 and release at cycle 173.
+- sb-drain records 49 drain cycles after retirement, with the final WRITE_DONE at cycle 61.
+- CheckVowel has one real merge and saves 37 cycles against the same build with merging disabled. The sb-merge program has zero merges under default memory timing.
+
+See [results.md](results.md) for hashes, corrected completion counts, full stalls and matched OpenSTA timing.

@@ -20,8 +20,8 @@
 `include "constants.svh"
 
 module fetch #(
-    parameter int DWIDTH = 32,                               // data width
-    parameter int AWIDTH = 32,                               // address width
+    parameter int DWIDTH = XLEN,                               // data width
+    parameter int AWIDTH = XLEN,                               // address width
     parameter logic [AWIDTH-1:0] BASE_ADDR = MEM_BASE_ADDR   // reset PC: the first instruction
 )(
     input  logic              clk,            // clock

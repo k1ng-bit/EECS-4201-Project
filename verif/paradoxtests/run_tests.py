@@ -105,10 +105,8 @@ def build_images():
         # Pad the binary to a whole number of 32-bit words.
         data += bytes((-len(data)) % 4)
 
-        if len(data) > 4000:
-            raise RuntimeError(
-                f"{name}: program is larger than the 4000-byte limit"
-            )
+        if len(data) > 1024 * 1024:
+            raise RuntimeError(f"{name}: program exceeds simulation RAM")
 
         words = [
             f"{int.from_bytes(data[i:i + 4], 'little'):08x}"
@@ -129,54 +127,9 @@ def run_tests():
                 f"Missing memory image: {image}. Run the build command first."
             )
 
-    obj = OUT / "obj_dir"
-
-    # Remove the previous build directory to avoid stale compiled files.
-    if obj.exists():
-        import shutil
-        shutil.rmtree(obj)
-
-    # Compile the core, testbench, and pipeline assertion checker.
-    source_files = sorted((ROOT / "code").glob("*.sv"))
-
-    command([
-        "verilator",
-        "--binary",
-        "--timing",
-        "--assert",
-        "-Wno-fatal",
-        "--timescale",
-        "1ns/1ps",
-        "-I" + str(ROOT / "code"),
-        "-DMEM_DEPTH=1048576",
-        "--top-module",
-        "tb_paradoxtests",
-        "--Mdir",
-        obj,
-        "-j",
-        "2",
-        HERE / "paradoxtests_pipeline_checks.sv",
-        HERE / "tb_paradoxtests.sv",
-        *source_files,
-    ], OUT / "compile.log")
-
-    # Run each test with its own memory image.
-    for name in ALL_NAMES:
-        output = command([
-            obj / "Vtb_paradoxtests",
-            "+TEST=" + name,
-            "+MEM_PATH=" + str(TESTS / f"{name}.x"),
-        ], OUT / f"{name}.log")
-
-        if f"paradoxtests_pass {name}" not in output:
-            raise RuntimeError(
-                f"{name}: PASS marker not found. "
-                f"Check the log at {OUT / f'{name}.log'}"
-            )
-
-        print(f"PASS: {name}")
-
-    print(f"All {len(ALL_NAMES)} Paradox and pipeline listing tests passed.")
+    # The shared Makefile selects the listing checker and compiles once per suite.
+    subprocess.run(["make", "-C", str(ROOT / "verif"), "run-all",
+                    "TEST_DIR=pipeline_tests", *sys.argv[2:]], check=True)
 
 
 if __name__ == "__main__":
@@ -186,7 +139,7 @@ if __name__ == "__main__":
         if sys.argv[1:] == ["build"]:
             build_images()
 
-        elif sys.argv[1:] == ["run"]:
+        elif sys.argv[1:2] == ["run"]:
             run_tests()
 
         else:

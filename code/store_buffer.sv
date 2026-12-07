@@ -12,8 +12,8 @@
  *     the oldest store not yet sent is offered to memory on the send_* ports.
  *     send_accepted_i says memory took it, and write_done_i says memory
  *     finished writing the oldest sent store. Stores reach memory in program
- *     order. For now an entry is freed on send_accepted_i and write_done_i is
- *     not used: with today's one-at-a-time memory both arrive on the same edge.
+ *     order. An accepted entry stays searchable and immutable until write_done_i
+ *     retires it from the head.
  *   Load search (lecture "Load Execute: compare to older store addresses"):
  *     a load in MEM compares its word address with every store in the SB.
  *     The youngest store whose bytes overlap the load decides the result:
@@ -37,8 +37,8 @@
  *   6) ld_valid_i        - A load in MEM searches the SB
  *   7) ld_address_i      - Word-aligned, base-relative byte address of the load
  *   8) ld_be_i           - Byte enables of the bytes the load reads
- *   9) send_accepted_i   - Memory took the offered store this cycle (frees it, for now)
- *  10) write_done_i      - Memory finished writing the oldest sent store (not used yet)
+ *   9) send_accepted_i   - Memory took the offered store this cycle
+ *  10) write_done_i      - Memory finished writing the oldest sent store
  *
  * Outputs:
  *   1) ld_forward_o      - The youngest overlapping store covers the load
@@ -62,8 +62,8 @@
 `include "constants.svh"
 
 module store_buffer #(
-    parameter int AWIDTH = 32,        // address width
-    parameter int DWIDTH = 32,        // data width
+    parameter int AWIDTH = XLEN,        // address width
+    parameter int DWIDTH = XLEN,        // data width
     parameter int DEPTH  = SB_DEPTH,   // number of entries, a power of two >= 2
     parameter bit MERGE  = SB_MERGE    // 1 = merge stores to the same word
 )(
@@ -87,9 +87,9 @@ module store_buffer #(
     output logic [DWIDTH-1:0]       send_value_o,    // value of that store
     output logic [(DWIDTH/8)-1:0]   send_be_o,       // byte enables of that store
     input  logic                    send_accepted_i, // memory took the offered store this cycle
-    input  logic                    write_done_i,    // memory finished the oldest sent write (not used yet)
+    input  logic                    write_done_i,    // memory finished the oldest sent write
     // Occupancy
-    output logic                    full_o,          // every entry holds a store
+    output logic                    full_o,          // no space for the current store after accounting for a merge
     output logic                    empty_o          // no store is waiting
 );
 
@@ -140,7 +140,7 @@ module store_buffer #(
         return (store_be & load_be) == load_be;
     endfunction
 
-        // Merges a store into an entry: its byte lanes replace the entry's, and the byte enables combine.
+    // Merges a store into an entry: its byte lanes replace the entry's, and the byte enables combine.
     function automatic sb_entry_t merge_store(input sb_entry_t old_entry,
                                               input logic [DWIDTH-1:0] value, input logic [BYTES-1:0] be);
         sb_entry_t merged;
@@ -155,7 +155,7 @@ module store_buffer #(
     assign sb_no_free_entry = (sb_count == CNT_W'(DEPTH));
     assign full_o      = sb_no_free_entry && !sb_merged;    // the store in MEM has nowhere to go
     assign empty_o     = (sb_count == '0);                  // all stores written : drained
-    assign sb_allocate = st_valid_i && !sb_no_free_entry 
+    assign sb_allocate = st_valid_i && (st_be_i != '0) && !sb_no_free_entry
                                 && !sb_merged;              // a full SB makes the store wait
     
     assign sb_accept   = send_accepted_i && send_valid_o;   // only an offered store can be taken
