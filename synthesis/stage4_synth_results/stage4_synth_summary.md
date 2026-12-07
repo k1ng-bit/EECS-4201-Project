@@ -29,6 +29,8 @@ Each state name comes from the Q connection of the launching or capturing cell i
 | [sb_depth_8](sb_depth_8.timing.rpt) | `_118250_` · `memory1.ram.dmem_pipe[39]` | `_122817_` · `memory1.ram.main_memory[123][0]` |
 | [sb_depth_16](sb_depth_16.timing.rpt) | `_131056_` · `memory1.ram.dmem_pipe[39]` | `_131187_` · `m_w_reg.m_w_q[42]` |
 
+In every Stage 4 full-core build, the limiting setup path launches from the final stage of the pipelined RAM request queue (`memory1.ram.dmem_pipe[39]`) into either the flip-flop-mapped `main_memory` write-enable tree or the RAM read mux feeding `m_w_reg`. High fanout from that single launch flip-flop into the 1 KiB flip-flop RAM array dominates the delay (for example, 23.56 ns on the launch `Q` pin at depth 8) rather than the store buffer itself, which also explains why pre-layout STA period varies non-monotonically across depths while standalone store-buffer ABC delay scales smoothly (2.33 ns to 5.00 ns).
+
 ## Standalone store buffer
 
 | Build | Area (µm²) | FFs | Latches | ABC delay (ns) | STA minimum period (ns) | STA Fmax (MHz) | Setup slack at 10 ns (ns) |
