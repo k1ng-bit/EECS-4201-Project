@@ -65,9 +65,9 @@ module memory_controller #(
     // Move the selected load bytes to the low end of the word.
     assign shifted_data = (memren_i && !rst) ? (mem_data_i >> (byte_offset * 8)) : '0;
 
+    // Extend a loaded byte according to its signed or unsigned instruction.
     always_comb begin : load_format
         case (funct3_i)
-            // Extend a loaded byte according to its signed or unsigned instruction.
             `F3_LB  : rdata_o = {{(DWIDTH-8){shifted_data[7]}},   shifted_data[7:0]};
             `F3_LBU : rdata_o = {{(DWIDTH-8){1'b0}},              shifted_data[7:0]};
             `F3_LH  : rdata_o = {{(DWIDTH-16){shifted_data[15]}}, shifted_data[15:0]};
