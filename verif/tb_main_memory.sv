@@ -244,6 +244,7 @@ module mm_test #(
         end_case();
 
         //--- Corner ---
+        // Alternate requests without idle cycles to keep the data pipeline occupied.
         begin_case("C1  a request every cycle finishes every cycle, in order");
         for (int k = 0; k < 2 * DATA_LAT + 3; k++) begin
             if (k % 2 == 0) write(32'h200 + 32'(4 * k), 32'(1000 + k), 4'b1111);
@@ -252,6 +253,7 @@ module mm_test #(
         drain();
         end_case();
 
+        // Follow a write with a read before the write has left the pipeline.
         begin_case("C2  a read sent right after a write to the same word sees the new value");
         write(32'h300, 32'h1234_5678, 4'b1111);
         read(32'h300);
@@ -282,6 +284,7 @@ module mm_test #(
         end_case();
 
         //--- Invalid ---
+        // Reset between edges while writes are still in flight.
         begin_case("I1  reset drops requests in flight and memory takes nothing during reset");
         write(32'h400, 32'hDEAD_0001, 4'b1111);
         write(32'h404, 32'hDEAD_0002, 4'b1111);
@@ -323,6 +326,7 @@ module mm_test #(
         end_case();
 
         //--- Non-trivial sequences ---
+        // Exercise a repeatable mix of reads, writes, idle cycles and invalid addresses.
         begin_case("S1  seeded random reads and writes against the model");
         reads = 0;  writes = 0;
         repeat (RANDOM_CYCLES) begin
@@ -358,6 +362,7 @@ module tb_main_memory;
 
     always #HALF_CYCLE clk = ~clk;
 
+    // Run the same checks at three fetch/data latency settings.
     mm_test #(.FETCH_LAT(1), .DATA_LAT(1),  .SEED(11)) run_a (.clk(clk), .start(start[0]), .done(done[0]), .errors(errors_a));
     mm_test #(.FETCH_LAT(2), .DATA_LAT(4),  .SEED(22)) run_b (.clk(clk), .start(start[1]), .done(done[1]), .errors(errors_b));
     mm_test #(.FETCH_LAT(1), .DATA_LAT(50), .SEED(33)) run_c (.clk(clk), .start(start[2]), .done(done[2]), .errors(errors_c));

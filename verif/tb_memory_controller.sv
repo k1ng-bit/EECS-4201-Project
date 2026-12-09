@@ -160,6 +160,7 @@ module tb_memory_controller;
         end_case();
 
         //--- Corner ---
+        // Compare signed and unsigned loads from the same byte and halfword lanes.
         begin_case("C1  every load size and sign at every aligned offset");
         // Word bytes, low to high: 0x7f, 0x80, 0xff, 0x01.
         load(`F3_LB,  32'h01FF_807F, 1);  check("lb 0x80 by hand",  rdata === 32'hFFFF_FF80);
@@ -178,6 +179,7 @@ module tb_memory_controller;
         end
         end_case();
 
+        // Check that each store size selects the intended byte lanes.
         begin_case("C2  every store size at every aligned offset");
         store(`F3_SB, 32'h0000_00AB, 3);  check("sb lane 3 by hand", be === 4'b1000 && wdata[31:24] === 8'hAB);
         store(`F3_SH, 32'h0000_CDEF, 2);  check("sh upper half by hand", be === 4'b1100 && wdata[31:16] === 16'hCDEF);
@@ -210,6 +212,7 @@ module tb_memory_controller;
         rst = 1'b0;
         end_case();
 
+        // Reserved store widths must leave the write mask empty.
         begin_case("I3  a store with a funct3 that is not sb, sh or sw enables no byte");
         for (int f3 = 3; f3 < 8; f3++) begin
             store(3'(f3), 32'hFFFF_FFFF, 0);
@@ -224,6 +227,7 @@ module tb_memory_controller;
         end_case();
 
         //--- Non-trivial sequences ---
+        // Sample legal widths and offsets with a fixed seed for repeatable checks.
         begin_case("S1  seeded random aligned loads and stores against the reference");
         repeat (RANDOM_VECTORS) begin
             logic [31:0] r;   // random bits for this vector

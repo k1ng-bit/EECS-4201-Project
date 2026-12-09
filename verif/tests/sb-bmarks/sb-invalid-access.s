@@ -4,6 +4,7 @@
     .globl _start
 _start:
     li x1, 0
+    # Test whether a store beyond RAM can be read before or after FENCE.
     li t0, 0x01100000          # first unmapped byte in the simulation
     li t1, 0x45
     sw t1, 0(t0)
