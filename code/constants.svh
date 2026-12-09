@@ -8,6 +8,7 @@ parameter logic [XLEN-1:0] ZERO = 32'd0;
 // Memory latencies in clock cycles (milestone feedback: fetch in 1 cycle, and a
 // pipelined data memory that takes 50 cycles per access). Both must be at least 1.
 // Override at build time with -DFETCH_LAT=n or -DDATA_LAT=n.
+// Use build overrides when provided; otherwise use the default memory latencies.
 `ifndef FETCH_LAT
   `define FETCH_LAT 1
 `endif
@@ -21,6 +22,7 @@ parameter int DATA_LATENCY  = `DATA_LAT;    // cycles from a data request to its
 `ifndef MEM_DEPTH
   `define MEM_DEPTH 1048576
 `endif
+// Select the RAM size for the build and share one base address.
 `ifdef SYNTHESIS
 parameter int RAM_BYTES = 1024;
 `else

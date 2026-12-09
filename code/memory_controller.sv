@@ -62,10 +62,12 @@ module memory_controller #(
     assign byte_offset = address[OWIDTH-1:0];
 
     //---------- Loads: shift, then sign- or zero-extend ----------//
+    // Move the selected load bytes to the low end of the word.
     assign shifted_data = (memren_i && !rst) ? (mem_data_i >> (byte_offset * 8)) : '0;
 
     always_comb begin : load_format
         case (funct3_i)
+            // Extend a loaded byte according to its signed or unsigned instruction.
             `F3_LB  : rdata_o = {{(DWIDTH-8){shifted_data[7]}},   shifted_data[7:0]};
             `F3_LBU : rdata_o = {{(DWIDTH-8){1'b0}},              shifted_data[7:0]};
             `F3_LH  : rdata_o = {{(DWIDTH-16){shifted_data[15]}}, shifted_data[15:0]};
@@ -78,6 +80,7 @@ module memory_controller #(
     //---------- Stores: place the data on its byte lanes ----------//
     always_comb begin : store_lanes
         case (funct3_i)
+            // Prepare store data and an initial mask for the requested size.
             `F3_SB  : begin store_data = {(DWIDTH/8){data_i[7:0]}};   store_size_be = BYTES'(1); end
             `F3_SH  : begin store_data = {(DWIDTH/16){data_i[15:0]}}; store_size_be = BYTES'(3); end
             `F3_SW  : begin store_data = data_i;                      store_size_be = '1;        end
@@ -85,6 +88,7 @@ module memory_controller #(
         endcase
     end
 
+    // Drive store data and shift its byte mask to the addressed lane.
     assign wdata_o  = memwren_i ? store_data : '0;
     assign byteen_o = memwren_i ? (store_size_be << byte_offset) : '0;
 
