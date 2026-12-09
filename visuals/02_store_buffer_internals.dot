@@ -1,0 +1,96 @@
+digraph store_buffer_internals {
+    rankdir=TB;
+    splines=polyline;
+    nodesep=0.5;
+    ranksep=0.55;
+    fontname="Times New Roman";
+    bgcolor="#ffffff";
+    label="Store Buffer Microarchitecture (store_buffer.sv — 3 Pointers, Tag-Match Merge, 3-Outcome Load Search)";
+    labelloc=t;
+    fontsize=14;
+
+    node [
+        shape=box,
+        style="rounded,filled",
+        fontname="Times New Roman",
+        fontsize=10.5,
+        color="#334155",
+        penwidth=1.4
+    ];
+
+    edge [
+        fontname="Times New Roman",
+        fontsize=9.5,
+        color="#475569",
+        penwidth=1.3
+    ];
+
+    subgraph cluster_inputs {
+        label="MEM Stage Incoming Requests";
+        style="rounded,filled";
+        color="#93c5fd";
+        fillcolor="#eff6ff";
+
+        ST_IN [label="Store Request\n(word_addr, data, byte_en)\n+ valid range check", fillcolor="#dbeafe"];
+        LD_IN [label="Load Request\n(word_addr, req_byte_en)", fillcolor="#dbeafe"];
+    }
+
+    subgraph cluster_fifo {
+        label="8-Entry Circular FIFO Array (sb_addr[7:0], sb_data[7:0], sb_be[7:0])";
+        style="rounded,filled";
+        color="#c4b5fd";
+        fillcolor="#f5f3ff";
+
+        FIFO [
+            shape=record,
+            style="filled",
+            fillcolor="#ffffff",
+            label="{ In-Flight (Sent, awaiting write_done)\nsb_head = oldest | Unsent (Eligible for Tag-Match Merge)\nsb_send = next out | Free Slots\nsb_tail = next in }"
+        ];
+
+        PTRS [
+            label="State Counters & Pointers (async reset)\nsb_head (oldest in-flight) | sb_send (next to send) | sb_tail (next allocate)\nsb_count (total occupied, 0..8) | sb_inflight (sent to RAM, 0..8)",
+            fillcolor="#ede9fe"
+        ];
+    }
+
+    subgraph cluster_merge {
+        label="Store Allocation / Merge Path";
+        style="rounded,filled";
+        color="#fcd34d";
+        fillcolor="#fffbeb";
+
+        MERGE_CHK [label="Tag-Match Check (SB_MERGE=1)\nMatch word_addr in UNSENT slots\n[sb_send .. sb_tail-1]?", shape=diamond, fillcolor="#fef3c7"];
+        DO_MERGE [label="MERGE into existing unsent slot\n(Update matching byte lanes;\nblock send_valid_o on same cycle;\n+1 sb_merges, saves 1 RAM write!)", fillcolor="#fde68a"];
+        DO_ALLOC [label="ALLOCATE at sb_tail\n(if sb_count < DEPTH;\nelse full_o = 1 -> stall MEM)", fillcolor="#fde68a"];
+    }
+
+    subgraph cluster_load {
+        label="Associative Load Search (Youngest-First Age Rotation across ALL sb_count entries)";
+        style="rounded,filled";
+        color="#86efac";
+        fillcolor="#f0fdf4";
+
+        LD_CHK [label="Youngest matching word_addr\ncovers ALL requested load bytes?", shape=diamond, fillcolor="#dcfce7"];
+        FWD [label="1. FULL HIT -> FORWARD\nReturn SB data in 1 cycle\n(Skip 50-cycle RAM read!)", fillcolor="#bbf7d0", color="#16a34a"];
+        INTERLOCK [label="2. PARTIAL OVERLAP -> INTERLOCK\nStall load (m_data_ready=0)\nuntil overlapping store retires", fillcolor="#fecaca", color="#dc2626"];
+        MISS [label="3. NO MATCH -> RAM READ\nIssue load to main_memory\n(Load-first priority, 50 cycles)", fillcolor="#e0e7ff", color="#4f46e5"];
+    }
+
+    RAM [label="Pipelined main_memory.sv (DATA_LAT=50)\nsend_valid_o -> send_accepted_i (sb_send++, sb_inflight++)\n50 cycles later: write_done_i (sb_head++, sb_count--, sb_inflight--)", fillcolor="#e2e8f0", color="#0f172a"];
+
+    ST_IN -> MERGE_CHK;
+    MERGE_CHK -> DO_MERGE [label="Yes (unsent match)"];
+    MERGE_CHK -> DO_ALLOC [label="No"];
+    DO_MERGE -> FIFO;
+    DO_ALLOC -> FIFO;
+
+    LD_IN -> FIFO [label="search all\nsb_count entries"];
+    FIFO -> LD_CHK;
+    LD_CHK -> FWD [label="Match & covers()"];
+    LD_CHK -> INTERLOCK [label="Match & !covers()"];
+    LD_CHK -> MISS [label="No addr match"];
+
+    FIFO -> RAM [label="oldest unsent @ sb_send"];
+    RAM -> PTRS [label="write_done_i frees sb_head", style=dashed];
+}
