@@ -23,7 +23,7 @@ _start:
     li   x17, 0x77777777
     li   x18, 0x88888888
 
-    # The burst: 8 stores back to back
+    # Eight consecutive word addresses let these stores enter the buffer as a burst.
     sw   x11, 0(x10)
     sw   x12, 4(x10)
     sw   x13, 8(x10)

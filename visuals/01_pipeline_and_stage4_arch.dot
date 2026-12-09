@@ -1,0 +1,97 @@
+digraph rv_core_stage4_final {
+    rankdir=LR;
+    compound=true;
+    splines=polyline;
+    nodesep=0.45;
+    ranksep=0.65;
+    fontname="Times New Roman";
+    bgcolor="#ffffff";
+    label="Team Paradox — Stage 4 5-Stage Pipelined RV32I Core with Store Buffer";
+    labelloc=t;
+    fontsize=15;
+
+    node [
+        shape=box,
+        style="rounded,filled",
+        fontname="Times New Roman",
+        fontsize=11,
+        margin="0.16,0.10",
+        color="#334155",
+        penwidth=1.4
+    ];
+
+    edge [
+        fontname="Times New Roman",
+        fontsize=9.5,
+        color="#475569",
+        penwidth=1.3
+    ];
+
+    subgraph cluster_frontend {
+        label="Front End (IF & ID)";
+        style="rounded,filled";
+        color="#93c5fd";
+        fillcolor="#eff6ff";
+        fontsize=12;
+
+        IF [label="IF: fetch.sv\n(PC register, +4 / redirect)", fillcolor="#dbeafe"];
+        FD [label="F/D\nif_id_reg.sv", fillcolor="#fef3c7", shape=box];
+        ID [label="ID: decode.sv + igen.sv\n+ control.sv (FENCE)\n+ register_file.sv (WB->ID bypass)", fillcolor="#dbeafe"];
+
+        IF -> FD -> ID;
+    }
+
+    subgraph cluster_backend {
+        label="Execution, Memory & Writeback";
+        style="rounded,filled";
+        color="#86efac";
+        fillcolor="#f0fdf4";
+        fontsize=12;
+
+        DX  [label="D/X\nid_ex_reg.sv", fillcolor="#fef3c7", shape=box];
+        EX  [label="EX: execute.sv (alu)\n+ branch_control.sv", fillcolor="#dcfce7"];
+        XM  [label="X/M\nex_mem_reg.sv", fillcolor="#fef3c7", shape=box];
+        MEM [label="MEM: memory.sv\n(Load-First Arbiter +\nNO_STORE_BUFFER Mode)", fillcolor="#dcfce7"];
+        MW  [label="M/W\nmem_wb_reg.sv", fillcolor="#fef3c7", shape=box];
+        WB  [label="WB: writeback.sv\n(WBSel: ALU/MEM/PC+4/IMM)", fillcolor="#dcfce7"];
+
+        DX -> EX -> XM -> MEM -> MW -> WB;
+    }
+
+    ID -> DX;
+
+    subgraph cluster_memsub {
+        label="Stage 4 Memory Subsystem (inside memory.sv)";
+        style="rounded,filled";
+        color="#c4b5fd";
+        fillcolor="#f5f3ff";
+        fontsize=12;
+
+        SB [label="store_buffer.sv\n(8-Entry Circular FIFO,\nTag-Match Merge, Load Fwd,\nPartial-Overlap Interlock)", fillcolor="#ede9fe"];
+        MC [label="memory_controller.sv\n(Byte/Half/Word Align,\nWrite Strobes, Sign/Zero Ext)", fillcolor="#ede9fe"];
+        MM [label="main_memory.sv\n(FETCH_LAT=1, DATA_LAT=50\nPipelined dmem_pipe[0..49])", fillcolor="#ede9fe"];
+
+        SB -> MC [label="send / accepted / done"];
+        MC -> MM [label="aligned req (in-order)"];
+    }
+
+    MEM -> SB [dir=both, label="alloc / merge / fwd"];
+    MEM -> MC [dir=both, label="load / 1c fetch"];
+
+    HAZ [
+        label="stall_flush_logic.sv\nPriority: mem_wait > control_hazard >\n(RAW | 3-loc FENCE) > fetch_wait",
+        fillcolor="#fee2e2",
+        color="#dc2626"
+    ];
+
+    EX  -> IF  [label="e_res & jump_branch", color="#2563eb", style=bold];
+    WB  -> ID  [label="wb_data & m_w_rd", color="#16a34a", style=bold];
+    IF  -> MEM [label="f_pc", color="#7c3aed"];
+    MEM -> FD  [label="f_insn & f_insn_ready", color="#7c3aed"];
+
+    HAZ -> IF [label="pc_en", style=dashed, color="#dc2626"];
+    HAZ -> FD [label="stall / flush / bubble", style=dashed, color="#dc2626"];
+    HAZ -> DX [label="stall / flush", style=dashed, color="#dc2626"];
+    HAZ -> XM [label="stall", style=dashed, color="#dc2626"];
+    HAZ -> MW [label="flush", style=dashed, color="#dc2626"];
+}

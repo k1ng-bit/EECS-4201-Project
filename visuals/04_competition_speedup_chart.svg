@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620" filter="url(#grayscale)">
+  <defs>
+    <filter id="grayscale"><feColorMatrix type="saturate" values="0"/></filter>
+    <style>
+      .bg { fill: #f8fafc; }
+      .card { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1.5; rx: 10; }
+      .hdr { fill: #0f172a; }
+      .title { font-family: "Times New Roman", Times, serif; font-size: 21px; font-weight: 700; fill: #ffffff; }
+      .sub { font-family: "Times New Roman", Times, serif; font-size: 13px; fill: #cbd5e1; }
+      .h2 { font-family: "Times New Roman", Times, serif; font-size: 15px; font-weight: 700; fill: #0f172a; }
+      .lbl { font-family: "Times New Roman", Times, serif; font-size: 12px; fill: #1e293b; }
+      .val { font-family: "Times New Roman", Times, serif; font-size: 12px; font-weight: 700; fill: #0f172a; }
+      .note { font-family: "Times New Roman", Times, serif; font-size: 12px; fill: #475569; }
+      .bar { fill: #2563eb; rx: 4; }
+      .bar-hi { fill: #16a34a; rx: 4; }
+      .bar-mrg { fill: #d97706; rx: 4; }
+    </style>
+  </defs>
+  <style>text { font-family: "Times New Roman", Times, serif !important; }</style>
+
+  <rect class="bg" width="1200" height="620"/>
+  <rect class="hdr" x="0" y="0" width="1200" height="74"/>
+  <text class="title" x="30" y="34">Stage 4 Store Buffer Performance — 10 Competition C Benchmarks &amp; Burst Depth Sweep</text>
+  <text class="sub" x="30" y="56">FETCH_LAT = 1 · DATA_LAT = 50 · Depth-8 SB with Tag-Match Merge vs. NO_STORE_BUFFER Baseline · Post-Program Drain Counted · 0 Mismatches</text>
+
+  <!-- Left Card: 10 Competition C Benchmarks Speedup -->
+  <rect class="card" x="28" y="92" width="700" height="500"/>
+  <text class="h2" x="48" y="120">1. Cycle Speedup Across All 10 Competition C Benchmarks (Depth-8 SB vs. No-SB)</text>
+
+  <!-- Grid lines (x=160 is 0x, scale = 72px per 1.0x -> 6.5x = 468px -> x=628) -->
+  <line x1="160" y1="138" x2="160" y2="532" stroke="#94a3b8" stroke-width="1.5"/>
+  <line x1="232" y1="138" x2="232" y2="532" stroke="#e2e8f0" stroke-dasharray="4,4"/>
+  <line x1="304" y1="138" x2="304" y2="532" stroke="#e2e8f0" stroke-dasharray="4,4"/>
+  <line x1="376" y1="138" x2="376" y2="532" stroke="#e2e8f0" stroke-dasharray="4,4"/>
+  <line x1="448" y1="138" x2="448" y2="532" stroke="#e2e8f0" stroke-dasharray="4,4"/>
+  <line x1="520" y1="138" x2="520" y2="532" stroke="#e2e8f0" stroke-dasharray="4,4"/>
+  <line x1="592" y1="138" x2="592" y2="532" stroke="#e2e8f0" stroke-dasharray="4,4"/>
+
+  <text class="note" x="155" y="550">0x</text>
+  <text class="note" x="226" y="550">1x</text>
+  <text class="note" x="298" y="550">2x</text>
+  <text class="note" x="370" y="550">3x</text>
+  <text class="note" x="442" y="550">4x</text>
+  <text class="note" x="514" y="550">5x</text>
+  <text class="note" x="586" y="550">6x</text>
+
+  <!-- Bars -->
+  <text class="lbl" x="48" y="164">SimpleIf</text>
+  <rect class="bar-hi" x="160" y="147" width="452" height="24"/>
+  <text class="val" x="620" y="164">6.28× (948→151)</text>
+
+  <text class="lbl" x="48" y="202">SimpleAdd</text>
+  <rect class="bar-hi" x="160" y="185" width="397" height="24"/>
+  <text class="val" x="565" y="202">5.52× (729→132)</text>
+
+  <text class="lbl" x="48" y="240">SwapShift</text>
+  <rect class="bar" x="160" y="223" width="273" height="24"/>
+  <text class="val" x="441" y="240">3.79× (1954→516)</text>
+
+  <text class="lbl" x="48" y="278">Fibonacci</text>
+  <rect class="bar" x="160" y="261" width="253" height="24"/>
+  <text class="val" x="421" y="278">3.51× (535 fwds!)</text>
+
+  <text class="lbl" x="48" y="316">Swap</text>
+  <rect class="bar" x="160" y="299" width="251" height="24"/>
+  <text class="val" x="419" y="316">3.48× (1740→500)</text>
+
+  <text class="lbl" x="48" y="354">SumArray</text>
+  <rect class="bar" x="160" y="337" width="245" height="24"/>
+  <text class="val" x="413" y="354">3.40× (7858→2311)</text>
+
+  <text class="lbl" x="48" y="392">fact-short</text>
+  <rect class="bar" x="160" y="375" width="210" height="24"/>
+  <text class="val" x="378" y="392">2.92× (107 fwds)</text>
+
+  <text class="lbl" x="48" y="430">gcd</text>
+  <rect class="bar" x="160" y="413" width="99" height="24"/>
+  <text class="val" x="267" y="430">1.38× (12926→9376)</text>
+
+  <text class="lbl" x="48" y="468">BubbleSort</text>
+  <rect class="bar" x="160" y="451" width="89" height="24"/>
+  <text class="val" x="257" y="468">1.24× (37713→30392)</text>
+
+  <text class="lbl" x="48" y="506">CheckVowel</text>
+  <rect class="bar-mrg" x="160" y="489" width="86" height="24"/>
+  <text class="val" x="254" y="506">1.19× (1 LIVE MERGE: -37 cyc, 40→39 wr)</text>
+
+  <text class="note" x="48" y="576">Key insight: Store-to-load forwarding skips 50-cycle RAM reads too (e.g., Fibonacci: 535 forwards, SimpleIf: 6.28×).</text>
+
+  <!-- Right Card: Burst Depth Sweep -->
+  <rect class="card" x="748" y="92" width="424" height="500"/>
+  <text class="h2" x="768" y="120">2. Burst Depth Sweep (sb-burst B=2, 4, 8, 16)</text>
+  <text class="note" x="768" y="142">Total cycles (full-stall cycles in parentheses):</text>
+
+  <rect x="764" y="158" width="392" height="26" fill="#f1f5f9"/>
+  <text class="val" x="772" y="176">Burst</text>
+  <text class="val" x="832" y="176">No-SB</text>
+  <text class="val" x="904" y="176">D=2</text>
+  <text class="val" x="974" y="176">D=4</text>
+  <text class="val" x="1044" y="176">D=8</text>
+  <text class="val" x="1106" y="176">D=16</text>
+
+  <text class="lbl" x="772" y="206">B=2</text>
+  <text class="lbl" x="832" y="206">8,202</text>
+  <text class="lbl" x="904" y="206">7,410</text>
+  <text class="lbl" x="974" y="206">7,410</text>
+  <text class="lbl" x="1044" y="206">7,410</text>
+  <text class="lbl" x="1106" y="206">7,410</text>
+  <text class="note" x="904" y="222">(0)         (0)         (0)       (0)</text>
+  <line x1="764" y1="232" x2="1156" y2="232" stroke="#e2e8f0"/>
+
+  <text class="lbl" x="772" y="256">B=4</text>
+  <text class="lbl" x="832" y="256">9,134</text>
+  <text class="lbl" x="904" y="256">7,926</text>
+  <text class="lbl" x="974" y="256">7,550</text>
+  <text class="lbl" x="1044" y="256">7,550</text>
+  <text class="lbl" x="1106" y="256">7,550</text>
+  <text class="note" x="904" y="272">(384)       (0)         (0)       (0)</text>
+  <line x1="764" y1="282" x2="1156" y2="282" stroke="#e2e8f0"/>
+
+  <text class="lbl" x="772" y="306">B=8</text>
+  <text class="lbl" x="832" y="306">10,998</text>
+  <text class="lbl" x="904" y="306">8,974</text>
+  <text class="lbl" x="974" y="306">8,174</text>
+  <text class="lbl" x="1044" y="306">7,830</text>
+  <text class="lbl" x="1106" y="306">7,830</text>
+  <text class="note" x="904" y="322">(1168)      (360)       (0)       (0)</text>
+  <line x1="764" y1="332" x2="1156" y2="332" stroke="#e2e8f0"/>
+
+  <text class="lbl" x="772" y="356">B=16</text>
+  <text class="lbl" x="832" y="356">14,726</text>
+  <text class="lbl" x="904" y="356">11,070</text>
+  <text class="lbl" x="974" y="356">9,438</text>
+  <text class="lbl" x="1044" y="356">8,670</text>
+  <text class="lbl" x="1106" y="356">8,390</text>
+  <text class="note" x="904" y="372">(2736)      (1096)      (312)     (0)</text>
+
+  <!-- Takeaway box -->
+  <rect x="764" y="400" width="392" height="172" fill="#eff6ff" stroke="#93c5fd" rx="8"/>
+  <text class="h2" x="780" y="426">Why Depth = 8 Is Our Sweet Spot</text>
+  <text class="note" x="780" y="450">• Eliminates 100% of full-stalls for B ≤ 8 bursts</text>
+  <text class="note" x="780" y="470">  and cuts B=16 stalls from 2,736 → 312 cycles.</text>
+  <text class="note" x="780" y="494">• Depth 16 only saves 3.2% more cycles on B=16</text>
+  <text class="note" x="780" y="514">  (8,670 → 8,390) while nearly doubling SB area</text>
+  <text class="note" x="780" y="534">  (50.2k → 93.2k µm²) and FFs (561 → 1,110).</text>
+  <text class="note" x="780" y="558">• sb-drain confirms 49 real post-program drain cycles.</text>
+</svg>

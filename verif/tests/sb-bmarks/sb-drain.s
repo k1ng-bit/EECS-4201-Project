@@ -6,5 +6,6 @@
 _start:
     lui t0, 0x1001
     li  ra, 1
+    # Leave a store pending immediately before the program ends.
     sw  ra, 0(t0)
     ecall

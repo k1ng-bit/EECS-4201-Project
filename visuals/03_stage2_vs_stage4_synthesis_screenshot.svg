@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="780" viewBox="0 0 1200 780" filter="url(#grayscale)">
+  <defs>
+    <filter id="grayscale"><feColorMatrix type="saturate" values="0"/></filter>
+    <style>
+      .bg { fill: #f8fafc; }
+      .card { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1.5; rx: 10; }
+      .hdr { fill: #0f172a; }
+      .title { font-family: "Times New Roman", Times, serif; font-size: 22px; font-weight: 700; fill: #ffffff; }
+      .sub { font-family: "Times New Roman", Times, serif; font-size: 13px; fill: #cbd5e1; }
+      .h2 { font-family: "Times New Roman", Times, serif; font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .th { font-family: "Times New Roman", Times, serif; font-size: 12px; font-weight: 700; fill: #334155; }
+      .td { font-family: "Times New Roman", Times, serif; font-size: 12px; fill: #1e293b; }
+      .td-bold { font-family: "Times New Roman", Times, serif; font-size: 12px; font-weight: 700; fill: #0f172a; }
+      .note { font-family: "Times New Roman", Times, serif; font-size: 12px; fill: #475569; }
+      .badge-blue { fill: #dbeafe; stroke: #3b82f6; stroke-width: 1; rx: 6; }
+      .badge-green { fill: #dcfce7; stroke: #16a34a; stroke-width: 1; rx: 6; }
+      .badge-amber { fill: #fef3c7; stroke: #d97706; stroke-width: 1; rx: 6; }
+      .badge-txt { font-family: "Times New Roman", Times, serif; font-size: 12px; font-weight: 700; fill: #0f172a; }
+    </style>
+  </defs>
+  <style>text { font-family: "Times New Roman", Times, serif !important; }</style>
+
+  <rect class="bg" width="1200" height="780"/>
+
+  <!-- Header Banner -->
+  <rect class="hdr" x="0" y="0" width="1200" height="78"/>
+  <text class="title" x="30" y="36">SkyWater 130 nm Synthesis &amp; OpenSTA Timing Comparison — Stage 2 vs. Stage 4</text>
+  <text class="sub" x="30" y="60">Team Paradox (Zain, Daksh, Prabhpreet) · sky130_fd_sc_hd (slow −40 °C, 1.76 V) · 10 ns ideal clock · 1 KiB mapped RAM · 0 Latches</text>
+
+  <!-- KPI Summary Strip -->
+  <rect class="badge-blue" x="30" y="96" width="270" height="68"/>
+  <text class="badge-txt" x="45" y="120">Stage 2 Baseline (OpenSTA 2.7.0)</text>
+  <text class="td" x="45" y="141">461,007 µm² · 9,748 FFs</text>
+  <text class="td" x="45" y="156">27.93 ns (35.80 MHz)</text>
+
+  <rect class="badge-amber" x="320" y="96" width="275" height="68"/>
+  <text class="badge-txt" x="335" y="120">Stage 4 No-SB Pipelined RAM</text>
+  <text class="td" x="335" y="141">569,832 µm² · 13,208 FFs</text>
+  <text class="td" x="335" y="156">43.72 ns (22.87 MHz)</text>
+
+  <rect class="badge-green" x="615" y="96" width="275" height="68"/>
+  <text class="badge-txt" x="630" y="120">Stage 4 Depth-8 SB (Default)</text>
+  <text class="td" x="630" y="141">612,551 µm² · 13,768 FFs</text>
+  <text class="td" x="630" y="156">39.37 ns (25.40 MHz)</text>
+
+  <rect class="badge-blue" x="910" y="96" width="260" height="68"/>
+  <text class="badge-txt" x="925" y="120">Depth-8 SB Overhead (vs No-SB)</text>
+  <text class="td" x="925" y="141">+42,720 µm² (+7.50%)</text>
+  <text class="td" x="925" y="156">+560 FFs · 0 Latches</text>
+
+  <!-- Main Table Card -->
+  <rect class="card" x="30" y="176" width="1140" height="270"/>
+  <text class="h2" x="48" y="204">1. Full-Core &amp; Standalone Store Buffer Area / Timing Table (Yosys + Slang + ABC + OpenSTA 2.7.0)</text>
+
+  <rect x="48" y="218" width="1104" height="28" fill="#f1f5f9"/>
+  <text class="th" x="58" y="236">Build Configuration</text>
+  <text class="th" x="260" y="236">Cell Area (µm²)</text>
+  <text class="th" x="395" y="236">Flip-Flops</text>
+  <text class="th" x="490" y="236">Latches</text>
+  <text class="th" x="570" y="236">ABC Delay</text>
+  <text class="th" x="680" y="236">OpenSTA Tmin</text>
+  <text class="th" x="815" y="236">OpenSTA Fmax</text>
+  <text class="th" x="950" y="236">Setup Slack (10 ns)</text>
+
+  <!-- Row 1: Stage 2 -->
+  <text class="td-bold" x="58" y="266">Stage 2 Baseline</text>
+  <text class="td" x="260" y="266">461,007.14</text>
+  <text class="td" x="395" y="266">9,748</text>
+  <text class="td" x="490" y="266">0</text>
+  <text class="td" x="570" y="266">3.698 ns</text>
+  <text class="td-bold" x="680" y="266">27.93 ns</text>
+  <text class="td-bold" x="815" y="266">35.80 MHz</text>
+  <text class="td" x="950" y="266">-17.93 ns</text>
+  <line x1="48" y1="276" x2="1152" y2="276" stroke="#e2e8f0"/>
+
+  <!-- Row 2: no_sb_pipelined -->
+  <text class="td" x="58" y="294">Stage 4 no_sb_pipelined</text>
+  <text class="td" x="260" y="294">569,831.51</text>
+  <text class="td" x="395" y="294">13,208</text>
+  <text class="td" x="490" y="294">0</text>
+  <text class="td" x="570" y="294">4.192 ns</text>
+  <text class="td" x="680" y="294">43.72 ns</text>
+  <text class="td" x="815" y="294">22.87 MHz</text>
+  <text class="td" x="950" y="294">-33.72 ns</text>
+  <line x1="48" y1="304" x2="1152" y2="304" stroke="#e2e8f0"/>
+
+  <!-- Row 3: sb_depth_2 -->
+  <text class="td" x="58" y="322">Stage 4 sb_depth_2</text>
+  <text class="td" x="260" y="322">577,408.78</text>
+  <text class="td" x="395" y="322">13,350</text>
+  <text class="td" x="490" y="322">0</text>
+  <text class="td" x="570" y="322">4.044 ns</text>
+  <text class="td" x="680" y="322">54.21 ns</text>
+  <text class="td" x="815" y="322">18.45 MHz</text>
+  <text class="td" x="950" y="322">-44.21 ns</text>
+  <line x1="48" y1="332" x2="1152" y2="332" stroke="#e2e8f0"/>
+
+  <!-- Row 4: sb_depth_4 -->
+  <text class="td" x="58" y="350">Stage 4 sb_depth_4</text>
+  <text class="td" x="260" y="350">589,477.86</text>
+  <text class="td" x="395" y="350">13,491</text>
+  <text class="td" x="490" y="350">0</text>
+  <text class="td" x="570" y="350">4.334 ns</text>
+  <text class="td" x="680" y="350">78.27 ns</text>
+  <text class="td" x="815" y="350">12.78 MHz</text>
+  <text class="td" x="950" y="350">-68.27 ns</text>
+  <line x1="48" y1="360" x2="1152" y2="360" stroke="#e2e8f0"/>
+
+  <!-- Row 5: sb_depth_8 (highlighted) -->
+  <rect x="48" y="361" width="1104" height="27" fill="#ecfdf5"/>
+  <text class="td-bold" x="58" y="379">Stage 4 sb_depth_8 (DEFAULT)</text>
+  <text class="td-bold" x="260" y="379">612,551.24</text>
+  <text class="td-bold" x="395" y="379">13,768</text>
+  <text class="td-bold" x="490" y="379">0</text>
+  <text class="td-bold" x="570" y="379">5.204 ns</text>
+  <text class="td-bold" x="680" y="379">39.37 ns</text>
+  <text class="td-bold" x="815" y="379">25.40 MHz</text>
+  <text class="td-bold" x="950" y="379">-29.37 ns</text>
+  <line x1="48" y1="388" x2="1152" y2="388" stroke="#e2e8f0"/>
+
+  <!-- Row 6: sb_depth_16 -->
+  <text class="td" x="58" y="406">Stage 4 sb_depth_16</text>
+  <text class="td" x="260" y="406">650,482.61</text>
+  <text class="td" x="395" y="406">14,317</text>
+  <text class="td" x="490" y="406">0</text>
+  <text class="td" x="570" y="406">6.117 ns</text>
+  <text class="td" x="680" y="406">78.95 ns</text>
+  <text class="td" x="815" y="406">12.67 MHz</text>
+  <text class="td" x="950" y="406">-68.95 ns</text>
+  <line x1="48" y1="416" x2="1152" y2="416" stroke="#e2e8f0"/>
+
+  <!-- Row 7: Standalone SB -->
+  <text class="td" x="58" y="434">Standalone SB (depth 2 / 4 / 8 / 16)</text>
+  <text class="td" x="260" y="434">11.2k / 23.9k / 50.2k / 93.2k</text>
+  <text class="td" x="490" y="434">143 / 284 / 561 / 1,110 FFs</text>
+  <text class="td" x="720" y="434">ABC Delay: 2.33 / 3.05 / 4.07 / 5.00 ns</text>
+
+  <!-- Bottom Left Card: Stage 2 Critical Path -->
+  <rect class="card" x="30" y="464" width="555" height="290"/>
+  <text class="h2" x="48" y="492">2. Stage 2 Critical Path (Tmin = 27.93 ns, Fmax = 35.80 MHz)</text>
+  <rect x="48" y="506" width="519" height="62" fill="#eff6ff" stroke="#93c5fd" rx="6"/>
+  <text class="td-bold" x="60" y="527">Launch:  _91278_ (dfrtp_1)  -&gt;  main_memory read/write decode</text>
+  <text class="td-bold" x="60" y="546">Capture: _82912_ (edfxtp_1 / D)  in 1 KiB flop-mapped RAM array</text>
+  <text class="td" x="60" y="562">Bottleneck: _70617_ (o31ai_1) = 17.51 ns single-gate high fanout</text>
+
+  <text class="note" x="48" y="592">• Sequential area = 284,941 µm² (61.81% of chip): 8,192 edfxtp_1 flops</text>
+  <text class="note" x="48" y="612">  dominate because the 1 KiB unified RAM is synthesized as discrete DFFs.</text>
+  <text class="note" x="48" y="636">• Combinational read/write decode mux fans out across 256 32-bit words.</text>
+  <text class="note" x="48" y="660">• Replacing the flop RAM with an SRAM macro eliminates both the 62%</text>
+  <text class="note" x="48" y="680">  area overhead and the 17.51 ns high-fanout timing bottleneck.</text>
+  <text class="note" x="48" y="710">Source: synthesis/full_run.log &amp; stage2_context/synthesis_report.md</text>
+
+  <!-- Bottom Right Card: Stage 4 Critical Path -->
+  <rect class="card" x="615" y="464" width="555" height="290"/>
+  <text class="h2" x="633" y="492">3. Stage 4 Critical Path (Depth 8: Tmin = 39.37 ns, 25.40 MHz)</text>
+  <rect x="633" y="506" width="519" height="62" fill="#f0fdf4" stroke="#86efac" rx="6"/>
+  <text class="td-bold" x="645" y="527">Launch:  _118250_ (dfrtp_1) · memory1.ram.dmem_pipe[39]</text>
+  <text class="td-bold" x="645" y="546">Capture: _122817_ (edfxtp_1 / DE) · memory1.ram.main_memory[123][0]</text>
+  <text class="td" x="645" y="562">Bottleneck: Launch Q fanout = 23.56 ns + nand2_1 = 9.09 ns (38.65 ns arr.)</text>
+
+  <text class="note" x="633" y="592">• In ALL 5 Stage 4 full-core builds, the limiting path launches from</text>
+  <text class="note" x="633" y="612">  memory1.ram.dmem_pipe[39] into the 1 KiB flop-mapped RAM (or M/W).</text>
+  <text class="note" x="633" y="636">• The Store Buffer is NOT the OpenSTA critical path! Standalone SB scales</text>
+  <text class="note" x="633" y="656">  smoothly (2.33 -&gt; 5.00 ns), while full-core STA varies with RAM fanout.</text>
+  <text class="note" x="633" y="680">• Exact depth-8 SB state: 8×(32+32+4)=544 + 3×3 ptrs + 2×4 cnts = 561 FFs.</text>
+  <text class="note" x="633" y="710">Source: synthesis/stage4_synth_results/stage4_synth_summary.md &amp; *.timing.rpt</text>
+</svg>

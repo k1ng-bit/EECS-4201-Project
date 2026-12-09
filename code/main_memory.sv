@@ -118,6 +118,7 @@ module main_memory #(
         else if (f_wait_cnt != FETCH_LAT) f_wait_cnt <= f_wait_cnt + 1;
     end
 
+    // Signal when instruction fetch has reached its configured latency.
     assign insn_ready_o = (f_wait_cnt == FETCH_LAT);
     assign pc_word      = (pc_i - BASE_ADDR) >> 2;
     assign pc_in_range  = (pc_i >= BASE_ADDR) && (pc_i - BASE_ADDR <= RAM_BYTES - BYTES);
@@ -152,6 +153,7 @@ module main_memory #(
     assign dmem_last = dmem_pipe[DATA_LAT-1];
 
     // Each cycle every request moves one stage on; a new request enters stage 0.
+    // Clear pending requests on reset; otherwise advance them each clock.
     always_ff @(posedge clk or posedge rst) begin : dmem_pipeline
         if (rst) begin
             for (int k = 0; k < DATA_LAT; k++) dmem_pipe[k] <= '0;
@@ -169,6 +171,7 @@ module main_memory #(
     assign dmem_idle_o   = (stage_valid == '0);
     assign last_word     = dmem_last.addr >> 2;
     assign last_in_range = (last_word < AWIDTH'(MEM_WORDS));
+    // Report the read or write result of the final pipeline stage.
     assign dmem_rvalid_o = dmem_last.valid && !dmem_last.write;
     assign dmem_rdata_o  = last_in_range ? main_memory[last_word] : '0;
     assign dmem_wdone_o  = dmem_last.valid && dmem_last.write;
@@ -176,6 +179,7 @@ module main_memory #(
     // Array write: a finishing write updates its enabled bytes. The array itself has
     // no reset: both the loaded program and committed stores survive a core reset.
     // Reset cancels outstanding requests before they can reach the array.
+    // Apply a completed write only to its enabled RAM byte lanes.
     always_ff @(posedge clk) begin : dmem_array_write
         if (!rst && dmem_wdone_o && last_in_range)
             for (int b = 0; b < BYTES; b++)

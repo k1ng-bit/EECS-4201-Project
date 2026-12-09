@@ -133,6 +133,7 @@ module memory #(
     // This core has no exception handler. An unmapped or misaligned load reads
     // zero and a store has no effect, even when the same tag is present in the SB.
     // The aligned word address is unsigned and base-relative, so underflow is out of range.
+    // Admit memory operations only when the address and size are valid.
     assign access_ok = (mem_address < AWIDTH'(RAM_BYTES)) &&
                        ((funct3_i[1:0] == 2'b00) ||
                         ((funct3_i[1:0] == 2'b01) && !mem_offset[0]) ||
@@ -220,6 +221,7 @@ module memory #(
 `endif
 
     //---------- Data port: one request per cycle, a load's read first ----------//
+    // Choose one data-port request, giving a pending load priority.
     assign load_needs_read  = load_access && !sb_forward && !sb_partial && !load_read_sent;
     assign port_load        = load_needs_read;
     assign port_store       = sb_send_valid && !port_load;
