@@ -1,13 +1,21 @@
-# sb-merge: stores to the same word close together, which a store buffer (SB)
-# with tag matching can merge into one entry (milestone feedback).
+# sb-merge: stores to the same word close together. Our store buffer only merges a store
+# into the youngest same word entry if that entry is not sent yet. Memory takes one request
+# per cycle, so each store here is sent the cycle after it is allocated, before next store arrives --> no merges.
+# 
+#   1. four sb , one per byte of a word, then lw -> 4 entries; no single entry
+#       covers the word, so lw waits for all 4 writes and then reads memory.
 #
-#   1) four sb, one per byte of a word, then lw        -> merged, the word forwards
-#   2) sh to each half of a word, then lw              -> merged, the word forwards
-#   3) sw, then sb over one of its bytes, then lw      -> the merged entry covers the load
-#   4) one word stored 16 times in a loop              -> stores to one word in a row
-#   5) after a delay, every word is read back from memory with its final value
+#   2. sh to each half of a word , then lw -> 2 entries, lw waits for both writes
 #
-# Pass: x1 = 1 at ecall. Fail: x1 = 0 (top_tb checks x1).
+#   3. sw, then sb over one of its bytes, lw -> 2 entries, 
+#       youngest sb covers only one byte, so lw waits for the writes
+#
+#   4. one word stored 16 times in a loop -> 16 entries, no merge, final lw forwards
+#       the last value 0x10 from youngest entry
+#
+#   5. after a delay, every word read back from memory with final value
+#
+#   Pass: x1 = 1 at ecall. Fail: x1 = 0 (top_tb checks x1).
 
     .section .text.init
     .globl _start
