@@ -185,7 +185,7 @@ bash synthesis/run_sb_sweep.sh
 
 ## Team & Development History
 
-Built by **Zain**, **Daksh**, and **Prabhpreet** across four project stages with feature branches, pull requests, peer reviews, and automated CI. See [GIT_HISTORY.md](GIT_HISTORY.md) for the full stage-by-stage timeline and [docs/store_buffer.md](docs/store_buffer.md) for the store-buffer microarchitecture walkthrough.
+Built by **Zain**, **Daksh**, and **Prabhpreet** across four project stages with feature branches, pull requests and automated CI. See [GIT_HISTORY.md](GIT_HISTORY.md) for the full stage-by-stage timeline and [docs/store_buffer.md](docs/store_buffer.md) for the store-buffer microarchitecture walkthrough.
 
 ### Acknowledgements
 Many thanks to the Fall 2025 students of EECS 4201 who caught bugs and suggested improvements to the course starter project (Hussein, Salwan, Abdulbasit, Minhyeok, Areeba, Nitant, Anthony, Vikram, Steven, Cheuk, Clarence, Patrick, Dylan, Aadi, Paavan, Harman, Arnav, Salim, Salman, Manya, Artin, Yousif, Anagha, Kiet, Colin, Kaibin, Jackie, Quardin, Mavra, Kosy, Kanwarpartap, Paramkumar, Mateo, Taha, Sara, Abdullah, Ariana, and Erwin).
